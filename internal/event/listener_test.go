@@ -4,22 +4,26 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
-// mockRPCHandler returns a handler that responds with the given logs.
+// mockRPCHandler answers eth_blockNumber with 0xa and eth_getLogs with logs.
 func mockRPCHandler(logs []logEntry) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		result, _ := json.Marshal(logs)
-		resp := rpcResponse{
-			JSONRPC: "2.0",
-			Result:  result,
-			ID:      1,
+		var req rpcRequest
+		json.NewDecoder(r.Body).Decode(&req)
+		var result json.RawMessage
+		if req.Method == "eth_blockNumber" {
+			result = json.RawMessage(`"0xa"`)
+		} else {
+			result, _ = json.Marshal(logs)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(resp)
+		json.NewEncoder(w).Encode(rpcResponse{JSONRPC: "2.0", Result: result, ID: 1})
 	}
 }
 
@@ -163,6 +167,11 @@ func TestWaitForEventTimeout(t *testing.T) {
 }
 
 func TestEventSignatureHash(t *testing.T) {
+	if got, want := EventSignatureHash("Transfer(address,address,uint256)"),
+		"0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"; got != want {
+		t.Errorf("Transfer topic = %s, want %s", got, want)
+	}
+
 	tests := []struct {
 		sig  string
 		want string // just check it's deterministic and properly formatted
@@ -205,12 +214,11 @@ func TestSubscribeWithEventSignature(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req rpcRequest
 		json.NewDecoder(r.Body).Decode(&req)
-		if len(req.Params) > 0 {
-			if f, ok := req.Params[0].(map[string]any); ok {
-				receivedFilter = f
-			}
+		result := json.RawMessage(`"0x1"`)
+		if req.Method == "eth_getLogs" {
+			receivedFilter = req.Params[0].(map[string]any)
+			result = json.RawMessage(`[]`)
 		}
-		result, _ := json.Marshal([]logEntry{})
 		resp := rpcResponse{JSONRPC: "2.0", Result: result, ID: 1}
 		json.NewEncoder(w).Encode(resp)
 	}))
@@ -241,6 +249,10 @@ func TestSubscribeWithEventSignature(t *testing.T) {
 	if addr, ok := receivedFilter["address"]; !ok || addr != "0xcontract" {
 		t.Errorf("filter address = %v", receivedFilter["address"])
 	}
+	topics, _ := receivedFilter["topics"].([]any)
+	if len(topics) != 1 || topics[0] != EventSignatureHash("Transfer(address,address,uint256)") {
+		t.Errorf("filter topics = %v", receivedFilter["topics"])
+	}
 }
 
 func TestGetLogsRPCError(t *testing.T) {
@@ -248,11 +260,59 @@ func TestGetLogsRPCError(t *testing.T) {
 	defer srv.Close()
 
 	listener := NewListener(srv.URL)
-	_, _, err := listener.getLogs(EventFilter{}, "latest")
+	_, err := listener.getLogs(EventFilter{}, "latest", "latest")
 	if err == nil {
 		t.Fatal("expected error from RPC")
 	}
 	if !strings.Contains(err.Error(), "test error") {
 		t.Errorf("error = %q, should contain 'test error'", err.Error())
+	}
+}
+
+// A log mined in a block between two polls must still be delivered.
+func TestSubscribeNoGapBetweenPolls(t *testing.T) {
+	var mu sync.Mutex
+	head := uint64(0x10)
+	polls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		var req rpcRequest
+		json.NewDecoder(r.Body).Decode(&req)
+		var result json.RawMessage
+		switch req.Method {
+		case "eth_blockNumber":
+			result, _ = json.Marshal("0x" + strconv.FormatUint(head, 16))
+		case "eth_getLogs":
+			f := req.Params[0].(map[string]any)
+			block := func(k string) uint64 {
+				if v := f[k].(string); v != "latest" {
+					return parseHexUint64(v)
+				}
+				return head
+			}
+			var logs []logEntry
+			if block("fromBlock") <= 0x11 && 0x11 <= block("toBlock") {
+				logs = append(logs, logEntry{BlockNumber: "0x11", TxHash: "0xgap"})
+			}
+			result, _ = json.Marshal(logs)
+			// The chain moves two blocks after each getLogs, so 0x11 is
+			// never "latest" when a poll runs.
+			if polls++; polls == 1 {
+				head += 2
+			}
+		}
+		json.NewEncoder(w).Encode(rpcResponse{JSONRPC: "2.0", Result: result, ID: 1})
+	}))
+	defer srv.Close()
+
+	l := NewListener(srv.URL)
+	l.pollInterval = 10 * time.Millisecond
+	evt, err := l.WaitForEvent(EventFilter{}, time.Second)
+	if err != nil {
+		t.Fatalf("WaitForEvent: %v", err)
+	}
+	if evt.TxHash != "0xgap" {
+		t.Errorf("TxHash = %s", evt.TxHash)
 	}
 }

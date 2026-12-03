@@ -3,7 +3,6 @@ package event
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/crypto/sha3"
 )
 
 // EventFilter describes which on-chain events to listen for.
@@ -33,8 +34,8 @@ type Event struct {
 
 // Listener polls an EVM JSON-RPC endpoint for log events.
 type Listener struct {
-	rpcURL     string
-	httpClient *http.Client
+	rpcURL       string
+	httpClient   *http.Client
 	pollInterval time.Duration
 }
 
@@ -60,28 +61,29 @@ func (l *Listener) Subscribe(filter EventFilter) (<-chan Event, func(), error) {
 		})
 	}
 
-	fromBlock := "latest"
-
 	go func() {
 		defer close(ch)
+		// Poll [from, head] each round and move from past head, so logs in
+		// blocks mined between polls are not skipped. Start at the head
+		// seen on the first poll.
+		var from uint64
+		started := false
 		for {
-			select {
-			case <-done:
-				return
-			default:
-			}
-
-			events, lastBlock, err := l.getLogs(filter, fromBlock)
-			if err == nil {
-				for _, evt := range events {
-					select {
-					case ch <- evt:
-					case <-done:
-						return
-					}
+			if head, err := l.blockNumber(); err == nil {
+				if !started {
+					from, started = head, true
 				}
-				if lastBlock > 0 {
-					fromBlock = "0x" + strconv.FormatUint(lastBlock+1, 16)
+				if head >= from {
+					if events, err := l.getLogs(filter, hexBlock(from), hexBlock(head)); err == nil {
+						for _, evt := range events {
+							select {
+							case ch <- evt:
+							case <-done:
+								return
+							}
+						}
+						from = head + 1
+					}
 				}
 			}
 
@@ -115,12 +117,14 @@ func (l *Listener) WaitForEvent(filter EventFilter, timeout time.Duration) (*Eve
 	}
 }
 
-// EventSignatureHash computes topic0 from an event signature.
-// TODO: Replace SHA-256 with keccak256 when go-ethereum is available.
+// EventSignatureHash computes topic0 (keccak256) from an event signature.
 func EventSignatureHash(sig string) string {
-	hash := sha256.Sum256([]byte(sig))
-	return "0x" + hex.EncodeToString(hash[:])
+	h := sha3.NewLegacyKeccak256()
+	h.Write([]byte(sig))
+	return "0x" + hex.EncodeToString(h.Sum(nil))
 }
+
+func hexBlock(n uint64) string { return "0x" + strconv.FormatUint(n, 16) }
 
 // --- JSON-RPC helpers ---
 
@@ -151,22 +155,58 @@ type logEntry struct {
 	TxHash      string   `json:"transactionHash"`
 }
 
-// getLogs calls eth_getLogs on the RPC endpoint.
-func (l *Listener) getLogs(filter EventFilter, fromBlock string) ([]Event, uint64, error) {
-	// Build topics array.
+// call sends one JSON-RPC request and returns its result.
+func (l *Listener) call(method string, params ...any) (json.RawMessage, error) {
+	if params == nil {
+		params = []any{}
+	}
+	body, err := json.Marshal(rpcRequest{JSONRPC: "2.0", Method: method, Params: params, ID: 1})
+	if err != nil {
+		return nil, err
+	}
+	resp, err := l.httpClient.Post(l.rpcURL, "application/json", bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("rpc request: %w", err)
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read response: %w", err)
+	}
+	var rpcResp rpcResponse
+	if err := json.Unmarshal(respBody, &rpcResp); err != nil {
+		return nil, fmt.Errorf("parse rpc response: %w", err)
+	}
+	if rpcResp.Error != nil {
+		return nil, fmt.Errorf("rpc error %d: %s", rpcResp.Error.Code, rpcResp.Error.Message)
+	}
+	return rpcResp.Result, nil
+}
+
+func (l *Listener) blockNumber() (uint64, error) {
+	raw, err := l.call("eth_blockNumber")
+	if err != nil {
+		return 0, err
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return 0, fmt.Errorf("parse block number: %w", err)
+	}
+	return parseHexUint64(s), nil
+}
+
+// getLogs calls eth_getLogs for blocks [fromBlock, toBlock].
+func (l *Listener) getLogs(filter EventFilter, fromBlock, toBlock string) ([]Event, error) {
 	topics := make([]any, 0)
 	if filter.EventSignature != "" {
 		topics = append(topics, EventSignatureHash(filter.EventSignature))
-	} else if len(filter.Topics) > 0 {
+	} else {
 		for _, t := range filter.Topics {
 			topics = append(topics, t)
 		}
 	}
 
-	filterObj := map[string]any{
-		"fromBlock": fromBlock,
-		"toBlock":   "latest",
-	}
+	filterObj := map[string]any{"fromBlock": fromBlock, "toBlock": toBlock}
 	if filter.ContractAddress != "" {
 		filterObj["address"] = filter.ContractAddress
 	}
@@ -174,52 +214,19 @@ func (l *Listener) getLogs(filter EventFilter, fromBlock string) ([]Event, uint6
 		filterObj["topics"] = topics
 	}
 
-	req := rpcRequest{
-		JSONRPC: "2.0",
-		Method:  "eth_getLogs",
-		Params:  []any{filterObj},
-		ID:      1,
-	}
-
-	body, err := json.Marshal(req)
+	raw, err := l.call("eth_getLogs", filterObj)
 	if err != nil {
-		return nil, 0, err
-	}
-
-	resp, err := l.httpClient.Post(l.rpcURL, "application/json", bytes.NewReader(body))
-	if err != nil {
-		return nil, 0, fmt.Errorf("rpc request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, 0, fmt.Errorf("read response: %w", err)
-	}
-
-	var rpcResp rpcResponse
-	if err := json.Unmarshal(respBody, &rpcResp); err != nil {
-		return nil, 0, fmt.Errorf("parse rpc response: %w", err)
-	}
-
-	if rpcResp.Error != nil {
-		return nil, 0, fmt.Errorf("rpc error %d: %s", rpcResp.Error.Code, rpcResp.Error.Message)
+		return nil, err
 	}
 
 	var logs []logEntry
-	if err := json.Unmarshal(rpcResp.Result, &logs); err != nil {
-		return nil, 0, fmt.Errorf("parse logs: %w", err)
+	if err := json.Unmarshal(raw, &logs); err != nil {
+		return nil, fmt.Errorf("parse logs: %w", err)
 	}
 
 	events := make([]Event, 0, len(logs))
-	var maxBlock uint64
-
 	for _, log := range logs {
 		bn := parseHexUint64(log.BlockNumber)
-		if bn > maxBlock {
-			maxBlock = bn
-		}
-
 		dataBytes, _ := hex.DecodeString(strings.TrimPrefix(log.Data, "0x"))
 
 		events = append(events, Event{
@@ -231,7 +238,7 @@ func (l *Listener) getLogs(filter EventFilter, fromBlock string) ([]Event, uint6
 		})
 	}
 
-	return events, maxBlock, nil
+	return events, nil
 }
 
 // parseHexUint64 parses a 0x-prefixed hex string to uint64.

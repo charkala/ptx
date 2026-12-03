@@ -748,7 +748,7 @@ func runWait(args []string, stdout io.Writer, makeRegistry func() *chain.Registr
 	listener := event.NewListener(c.RPCURLs[0])
 	filter := event.EventFilter{
 		ContractAddress: *contract,
-		EventSignature:  event.EventSignatureHash(*eventName),
+		EventSignature:  *eventName,
 	}
 	evt, err := listener.WaitForEvent(filter, *timeout)
 	if err != nil {

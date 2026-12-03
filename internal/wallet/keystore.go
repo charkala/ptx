@@ -76,7 +76,8 @@ func (ks *Keystore) Create(name string) (*Key, error) {
 	return ks.saveKey(name, privKey.Serialize())
 }
 
-// Import imports a wallet from a hex private key or a BIP39 mnemonic phrase.
+// Import imports a wallet from a hex private key or a BIP-39 mnemonic phrase.
+// Mnemonics derive account index 0 (m/44'/60'/0'/0/0); use ImportMnemonic for others.
 func (ks *Keystore) Import(name string, input string) (*Key, error) {
 	if ks.exists(name) {
 		return nil, ErrWalletExists
@@ -88,10 +89,24 @@ func (ks *Keystore) Import(name string, input string) (*Key, error) {
 		return ks.importHex(name, input)
 	}
 	if isMnemonic(input) {
-		return ks.importMnemonic(name, input)
+		return ks.ImportMnemonic(name, input, 0)
 	}
 
 	return nil, fmt.Errorf("unrecognized key format: must be hex private key or BIP39 mnemonic")
+}
+
+// ImportMnemonic imports the account at m/44'/60'/0'/0/index derived from a
+// BIP-39 mnemonic (English wordlist, empty passphrase). The mnemonic's
+// checksum is verified, so a typo returns an error instead of a wrong address.
+func (ks *Keystore) ImportMnemonic(name, phrase string, index uint32) (*Key, error) {
+	if ks.exists(name) {
+		return nil, ErrWalletExists
+	}
+	priv, err := deriveEthKeyFromMnemonic(phrase, index)
+	if err != nil {
+		return nil, err
+	}
+	return ks.saveKey(name, priv)
 }
 
 // List returns all wallets in the keystore (without private keys).
@@ -301,13 +316,6 @@ func (ks *Keystore) importHex(name string, input string) (*Key, error) {
 	return ks.saveKey(name, privBytes)
 }
 
-func (ks *Keystore) importMnemonic(name string, mnemonic string) (*Key, error) {
-	// TODO: Implement full BIP39/BIP44 derivation.
-	// For now, derive a deterministic key from the mnemonic using SHA-256.
-	seed := sha256.Sum256([]byte(mnemonic))
-	return ks.saveKey(name, seed[:])
-}
-
 // deriveAddress computes a real Ethereum address from secp256k1 private key bytes.
 // Ethereum address = keccak256(uncompressed_pubkey[1:])[12:]
 func deriveAddress(privBytes []byte) (string, error) {
@@ -322,8 +330,8 @@ func deriveAddress(privBytes []byte) (string, error) {
 	h.Write(pubBytes[1:])
 	hash := h.Sum(nil)
 
-	// Ethereum address = last 20 bytes of keccak256(pubkey)
-	return "0x" + hex.EncodeToString(hash[12:]), nil
+	// Ethereum address = last 20 bytes of keccak256(pubkey), EIP-55 checksummed
+	return checksumAddress(hex.EncodeToString(hash[12:]))
 }
 
 // isHexKey returns true if the input looks like a hex-encoded private key.
@@ -336,10 +344,10 @@ func isHexKey(s string) bool {
 	return err == nil
 }
 
-// isMnemonic returns true if the input looks like a BIP39 mnemonic (12 or 24 words).
+// isMnemonic returns true if the input looks like a mnemonic attempt (more than
+// one word). Word count and checksum are checked by validateMnemonic.
 func isMnemonic(s string) bool {
-	words := strings.Fields(s)
-	return len(words) == 12 || len(words) == 24
+	return len(strings.Fields(s)) > 1
 }
 
 // encrypt encrypts plaintext bytes with AES-256-GCM.

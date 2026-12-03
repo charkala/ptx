@@ -489,3 +489,55 @@ func hexNibble(c byte) (byte, error) {
 	}
 	return 0, fmt.Errorf("invalid hex char: %c", c)
 }
+
+func TestKeystoreImportMnemonicDerivesBIP44(t *testing.T) {
+	tests := []struct {
+		name    string
+		phrase  string
+		index   uint32
+		want    string
+		wantErr string
+	}{
+		{"anvil_0", anvilMnemonic, 0, "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", ""},
+		{"anvil_1", anvilMnemonic, 1, "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", ""},
+		{"extra_whitespace", "  test test test test test test\ttest test test test test   junk ", 0, "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", ""},
+		{"bad_checksum", strings.Repeat("test ", 12), 0, "", "checksum"},
+		{"typo", "test test test test test test test test test test test junkk", 0, "", "wordlist"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			ks, _ := NewKeystore(dir)
+			key, err := ks.ImportMnemonic("m", tc.phrase, tc.index)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want containing %q", err, tc.wantErr)
+				}
+				if _, statErr := os.Stat(filepath.Join(dir, "m.json")); !os.IsNotExist(statErr) {
+					t.Error("wallet file written despite invalid mnemonic")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ImportMnemonic: %v", err)
+			}
+			if key.Address != tc.want {
+				t.Errorf("address = %s, want %s", key.Address, tc.want)
+			}
+		})
+	}
+}
+
+func TestKeystoreImportRoutesMnemonicToIndex0(t *testing.T) {
+	ks, _ := NewKeystore(t.TempDir())
+	key, err := ks.Import("anvil", anvilMnemonic)
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	if key.Address != "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266" {
+		t.Errorf("address = %s", key.Address)
+	}
+	if _, err := ks.Import("short", "test test test"); err == nil || !strings.Contains(err.Error(), "12, 15, 18, 21 or 24") {
+		t.Errorf("3-word import err = %v, want word-count error", err)
+	}
+}

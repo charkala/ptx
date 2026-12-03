@@ -21,7 +21,7 @@ func TestSimulateSuccess(t *testing.T) {
 			t.Errorf("unexpected method %q", req.Method)
 		}
 
-		resp := map[string]interface{}{
+		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
 			"result":  result,
@@ -55,10 +55,10 @@ func TestSimulateSuccess(t *testing.T) {
 
 func TestSimulateRevert(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		resp := map[string]interface{}{
+		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
-			"error": map[string]interface{}{
+			"error": map[string]any{
 				"code":    3,
 				"message": "execution reverted: Insufficient balance",
 			},
@@ -96,7 +96,7 @@ func TestEstimateGas(t *testing.T) {
 			t.Errorf("method = %q, want eth_estimateGas", req.Method)
 		}
 
-		resp := map[string]interface{}{
+		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
 			"result":  "0x5208", // 21000
@@ -123,10 +123,10 @@ func TestEstimateGas(t *testing.T) {
 
 func TestEstimateGasError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		resp := map[string]interface{}{
+		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
-			"error": map[string]interface{}{
+			"error": map[string]any{
 				"code":    -32000,
 				"message": "gas required exceeds allowance",
 			},
@@ -148,14 +148,14 @@ func TestEstimateGasError(t *testing.T) {
 }
 
 func TestSimulateCallObject(t *testing.T) {
-	var capturedBody map[string]interface{}
+	var capturedBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]interface{}
+		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
 		if body["method"] == "eth_call" {
 			capturedBody = body
 		}
-		resp := map[string]interface{}{
+		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
 			"result":  "0x",
@@ -175,12 +175,12 @@ func TestSimulateCallObject(t *testing.T) {
 
 	sim.Simulate(server.URL, tx)
 
-	params, ok := capturedBody["params"].([]interface{})
+	params, ok := capturedBody["params"].([]any)
 	if !ok || len(params) < 2 {
 		t.Fatal("expected params with 2 elements")
 	}
 
-	callObj, ok := params[0].(map[string]interface{})
+	callObj, ok := params[0].(map[string]any)
 	if !ok {
 		t.Fatal("expected call object as first param")
 	}

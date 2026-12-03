@@ -196,7 +196,7 @@ func TestStopReadsPIDFileWhenNoProcess(t *testing.T) {
 
 	// Write our own PID — we know it's alive, so syscall.Kill(pid, 0) succeeds.
 	self := os.Getpid()
-	os.WriteFile(pidPath, []byte(fmt.Sprintf("%d", self)), 0600)
+	os.WriteFile(pidPath, fmt.Appendf(nil, "%d", self), 0600)
 
 	mock := &mockCommander{}
 	m := NewManager(mock)

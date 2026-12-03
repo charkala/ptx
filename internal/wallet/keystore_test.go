@@ -87,7 +87,6 @@ func TestKeystoreImportHexKey(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			d := t.TempDir()
 			ks2, _ := NewKeystore(d)

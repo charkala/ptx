@@ -120,7 +120,7 @@ func (u *Updater) Run() error {
 
 // verifyChecksum checks data against the sha256sum-format line for asset.
 func verifyChecksum(sums []byte, asset string, data []byte) error {
-	for _, line := range strings.Split(string(sums), "\n") {
+	for line := range strings.SplitSeq(string(sums), "\n") {
 		f := strings.Fields(line)
 		if len(f) == 2 && strings.TrimPrefix(f[1], "*") == asset {
 			got := sha256.Sum256(data)

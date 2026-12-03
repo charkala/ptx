@@ -41,7 +41,7 @@ func (s *RPCSimulator) Simulate(rpcURL string, tx *Transaction) (*SimulationResu
 	req := rpcRequest{
 		JSONRPC: "2.0",
 		Method:  "eth_call",
-		Params:  []interface{}{callObj, "latest"},
+		Params:  []any{callObj, "latest"},
 		ID:      1,
 	}
 
@@ -104,7 +104,7 @@ func (s *RPCSimulator) estimateGas(rpcURL string, tx *Transaction) (uint64, *rpc
 	req := rpcRequest{
 		JSONRPC: "2.0",
 		Method:  "eth_estimateGas",
-		Params:  []interface{}{buildCallObject(tx)},
+		Params:  []any{buildCallObject(tx)},
 		ID:      1,
 	}
 
@@ -184,8 +184,8 @@ func buildCallObject(tx *Transaction) callObject {
 // extractRevertReason attempts to extract a human-readable revert reason.
 func extractRevertReason(msg string) string {
 	// JSON-RPC errors may contain "execution reverted: <reason>"
-	if idx := strings.Index(msg, "execution reverted:"); idx >= 0 {
-		return strings.TrimSpace(msg[idx+len("execution reverted:"):])
+	if _, after, ok := strings.Cut(msg, "execution reverted:"); ok {
+		return strings.TrimSpace(after)
 	}
 	return msg
 }

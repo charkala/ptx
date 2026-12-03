@@ -16,7 +16,7 @@ import (
 // mockRPC is a JSON-RPC test server that dispatches on method name.
 type mockRPC struct {
 	mu       sync.Mutex
-	handlers map[string]func(params []json.RawMessage) (interface{}, *rpcError)
+	handlers map[string]func(params []json.RawMessage) (any, *rpcError)
 	calls    map[string][][]json.RawMessage
 	srv      *httptest.Server
 }
@@ -24,7 +24,7 @@ type mockRPC struct {
 func newMockRPC(t *testing.T) *mockRPC {
 	t.Helper()
 	m := &mockRPC{
-		handlers: map[string]func([]json.RawMessage) (interface{}, *rpcError){},
+		handlers: map[string]func([]json.RawMessage) (any, *rpcError){},
 		calls:    map[string][][]json.RawMessage{},
 	}
 	m.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +40,7 @@ func newMockRPC(t *testing.T) *mockRPC {
 		m.calls[req.Method] = append(m.calls[req.Method], req.Params)
 		h := m.handlers[req.Method]
 		m.mu.Unlock()
-		resp := map[string]interface{}{"jsonrpc": "2.0", "id": 1}
+		resp := map[string]any{"jsonrpc": "2.0", "id": 1}
 		if h == nil {
 			resp["error"] = rpcError{Code: -32601, Message: "method not found: " + req.Method}
 		} else if res, rerr := h(req.Params); rerr != nil {
@@ -54,12 +54,12 @@ func newMockRPC(t *testing.T) *mockRPC {
 	return m
 }
 
-func (m *mockRPC) on(method string, result interface{}) {
-	m.handlers[method] = func([]json.RawMessage) (interface{}, *rpcError) { return result, nil }
+func (m *mockRPC) on(method string, result any) {
+	m.handlers[method] = func([]json.RawMessage) (any, *rpcError) { return result, nil }
 }
 
 func (m *mockRPC) fail(method, msg string) {
-	m.handlers[method] = func([]json.RawMessage) (interface{}, *rpcError) {
+	m.handlers[method] = func([]json.RawMessage) (any, *rpcError) {
 		return nil, &rpcError{Code: 3, Message: msg}
 	}
 }
@@ -79,7 +79,7 @@ func (m *mockRPC) params(method string, i int) []json.RawMessage {
 // captureRaw records the raw tx broadcast via eth_sendRawTransaction.
 func (m *mockRPC) captureRaw(hash string) *string {
 	var raw string
-	m.handlers["eth_sendRawTransaction"] = func(p []json.RawMessage) (interface{}, *rpcError) {
+	m.handlers["eth_sendRawTransaction"] = func(p []json.RawMessage) (any, *rpcError) {
 		json.Unmarshal(p[0], &raw)
 		return hash, nil
 	}
@@ -91,7 +91,7 @@ func TestSendTxFillsMissingFields(t *testing.T) {
 	m.on("eth_chainId", "0x7a69")
 	m.on("eth_getTransactionCount", "0x5")
 	m.on("eth_estimateGas", "0x5208")
-	m.on("eth_feeHistory", map[string]interface{}{
+	m.on("eth_feeHistory", map[string]any{
 		"baseFeePerGas": []string{"0x3b9aca00", "0x3b9aca00"},
 		"reward":        [][]string{{"0x1", "0x3b9aca00", "0x2"}},
 	})
@@ -263,7 +263,7 @@ func TestWaitForReceipt(t *testing.T) {
 	tests := []struct {
 		name       string
 		nullsFirst int
-		receipt    interface{}
+		receipt    any
 		timeout    time.Duration
 		wantStatus string
 		wantErr    error
@@ -292,7 +292,7 @@ func TestWaitForReceipt(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newMockRPC(t)
 			n := 0
-			m.handlers["eth_getTransactionReceipt"] = func([]json.RawMessage) (interface{}, *rpcError) {
+			m.handlers["eth_getTransactionReceipt"] = func([]json.RawMessage) (any, *rpcError) {
 				n++
 				if n <= tt.nullsFirst {
 					return nil, nil

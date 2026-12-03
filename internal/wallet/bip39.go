@@ -62,7 +62,7 @@ func validateMnemonic(phrase string) error {
 		if !ok {
 			return fmt.Errorf("mnemonic word %d (%q) is not in the BIP-39 English wordlist", i+1, w)
 		}
-		for b := 0; b < 11; b++ {
+		for b := range 11 {
 			if idx&(1<<(10-b)) != 0 {
 				pos := i*11 + b
 				buf[pos/8] |= 1 << (7 - pos%8)
@@ -72,7 +72,7 @@ func validateMnemonic(phrase string) error {
 
 	entropy := buf[:entBits/8]
 	hash := sha256.Sum256(entropy)
-	for b := 0; b < csBits; b++ {
+	for b := range csBits {
 		pos := entBits + b
 		got := buf[pos/8]>>(7-pos%8)&1 == 1
 		want := hash[0]>>(7-b)&1 == 1

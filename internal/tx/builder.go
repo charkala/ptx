@@ -195,10 +195,10 @@ func NewRPCSender() *RPCSender {
 
 // rpcRequest is a JSON-RPC 2.0 request.
 type rpcRequest struct {
-	JSONRPC string        `json:"jsonrpc"`
-	Method  string        `json:"method"`
-	Params  []interface{} `json:"params"`
-	ID      int           `json:"id"`
+	JSONRPC string `json:"jsonrpc"`
+	Method  string `json:"method"`
+	Params  []any  `json:"params"`
+	ID      int    `json:"id"`
 }
 
 // rpcResponse is a JSON-RPC 2.0 response.
@@ -222,7 +222,7 @@ func (s *RPCSender) SendRaw(rpcURL string, rawTx []byte) (*SendResult, error) {
 	req := rpcRequest{
 		JSONRPC: "2.0",
 		Method:  "eth_sendRawTransaction",
-		Params:  []interface{}{hexTx},
+		Params:  []any{hexTx},
 		ID:      1,
 	}
 

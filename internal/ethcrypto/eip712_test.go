@@ -74,9 +74,9 @@ func TestEncodeTypeMail(t *testing.T) {
 
 func TestHashTypedDataInfersDomainType(t *testing.T) {
 	// Without an EIP712Domain entry the type is built from the domain fields present.
-	var doc map[string]interface{}
+	var doc map[string]any
 	json.Unmarshal(readFixture(t, "eip712_mail.json"), &doc)
-	delete(doc["types"].(map[string]interface{}), "EIP712Domain")
+	delete(doc["types"].(map[string]any), "EIP712Domain")
 	b, _ := json.Marshal(doc)
 	digest, err := HashTypedData(b)
 	if err != nil {

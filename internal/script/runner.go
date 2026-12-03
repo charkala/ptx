@@ -199,8 +199,8 @@ func parseYAML(data []byte) (*Script, error) {
 
 		if !inSteps {
 			// Parse top-level keys.
-			if strings.HasPrefix(trimmed, "name:") {
-				script.Name = strings.TrimSpace(strings.TrimPrefix(trimmed, "name:"))
+			if after, ok := strings.CutPrefix(trimmed, "name:"); ok {
+				script.Name = strings.TrimSpace(after)
 				i++
 				continue
 			}
@@ -240,9 +240,9 @@ func parseYAML(data []byte) (*Script, error) {
 // Returns the step, number of lines consumed, and any error.
 func parseStep(content string, lines []string, startLine int) (Step, int, error) {
 	// Handle simple key: value steps (e.g., "nav: https://example.com").
-	if idx := strings.Index(content, ":"); idx >= 0 {
-		key := strings.TrimSpace(content[:idx])
-		value := strings.TrimSpace(content[idx+1:])
+	if before, after, ok := strings.Cut(content, ":"); ok {
+		key := strings.TrimSpace(before)
+		value := strings.TrimSpace(after)
 
 		switch key {
 		case "nav":
@@ -311,9 +311,9 @@ func parseFillBlock(lines []string, startLine int) (Step, int, error) {
 			break
 		}
 
-		if idx := strings.Index(trimmed, ":"); idx >= 0 {
-			key := strings.TrimSpace(trimmed[:idx])
-			value := strings.TrimSpace(trimmed[idx+1:])
+		if before, after, ok := strings.Cut(trimmed, ":"); ok {
+			key := strings.TrimSpace(before)
+			value := strings.TrimSpace(after)
 			value = unquote(value)
 			switch key {
 			case "ref":
@@ -349,9 +349,9 @@ func parseApproveTxBlock(lines []string, startLine int) (Step, int, error) {
 			break
 		}
 
-		if idx := strings.Index(trimmed, ":"); idx >= 0 {
-			key := strings.TrimSpace(trimmed[:idx])
-			value := strings.TrimSpace(trimmed[idx+1:])
+		if before, after, ok := strings.Cut(trimmed, ":"); ok {
+			key := strings.TrimSpace(before)
+			value := strings.TrimSpace(after)
 			value = unquote(value)
 			switch key {
 			case "max-gas":
@@ -381,9 +381,9 @@ func parseAssertBlock(lines []string, startLine int) (Step, int, error) {
 			break
 		}
 
-		if idx := strings.Index(trimmed, ":"); idx >= 0 {
-			key := strings.TrimSpace(trimmed[:idx])
-			value := strings.TrimSpace(trimmed[idx+1:])
+		if before, after, ok := strings.Cut(trimmed, ":"); ok {
+			key := strings.TrimSpace(before)
+			value := strings.TrimSpace(after)
 			value = unquote(value)
 			switch key {
 			case "type":

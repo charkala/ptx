@@ -8,7 +8,7 @@ import (
 )
 
 // rpcHandler creates a test server that responds to JSON-RPC requests.
-func rpcHandler(t *testing.T, method string, result interface{}) *httptest.Server {
+func rpcHandler(t *testing.T, method string, result any) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req rpcRequest
@@ -19,7 +19,7 @@ func rpcHandler(t *testing.T, method string, result interface{}) *httptest.Serve
 			t.Errorf("rpc method = %q, want %q", req.Method, method)
 		}
 
-		resp := map[string]interface{}{
+		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      req.ID,
 			"result":  result,
@@ -150,7 +150,7 @@ func TestAssertBalanceInvalidOperator(t *testing.T) {
 }
 
 func TestAssertTxStatusSuccess(t *testing.T) {
-	receipt := map[string]interface{}{
+	receipt := map[string]any{
 		"status": "0x1",
 	}
 	srv := rpcHandler(t, "eth_getTransactionReceipt", receipt)
@@ -165,7 +165,7 @@ func TestAssertTxStatusSuccess(t *testing.T) {
 }
 
 func TestAssertTxStatusFailed(t *testing.T) {
-	receipt := map[string]interface{}{
+	receipt := map[string]any{
 		"status": "0x0",
 	}
 	srv := rpcHandler(t, "eth_getTransactionReceipt", receipt)
@@ -184,7 +184,7 @@ func TestAssertTxStatusPending(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req rpcRequest
 		json.NewDecoder(r.Body).Decode(&req)
-		resp := map[string]interface{}{
+		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      req.ID,
 			"result":  nil,

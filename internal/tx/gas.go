@@ -69,7 +69,7 @@ func (e *RPCGasEstimator) estimateEIP1559(rpcURL string, multiplier *multiplierR
 	req := rpcRequest{
 		JSONRPC: "2.0",
 		Method:  "eth_feeHistory",
-		Params:  []interface{}{4, "latest", []int{25, 50, 75}},
+		Params:  []any{4, "latest", []int{25, 50, 75}},
 		ID:      1,
 	}
 
@@ -128,7 +128,7 @@ func (e *RPCGasEstimator) estimateLegacy(rpcURL string, multiplier *multiplierRa
 	req := rpcRequest{
 		JSONRPC: "2.0",
 		Method:  "eth_gasPrice",
-		Params:  []interface{}{},
+		Params:  []any{},
 		ID:      1,
 	}
 

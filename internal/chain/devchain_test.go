@@ -139,14 +139,14 @@ func TestDevChainRPCURL(t *testing.T) {
 }
 
 // rpcTestServer creates an httptest server that responds to JSON-RPC calls.
-func rpcTestServer(t *testing.T, wantMethod string, result interface{}) *httptest.Server {
+func rpcTestServer(t *testing.T, wantMethod string, result any) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			JSONRPC string        `json:"jsonrpc"`
-			Method  string        `json:"method"`
-			Params  []interface{} `json:"params"`
-			ID      int           `json:"id"`
+			JSONRPC string `json:"jsonrpc"`
+			Method  string `json:"method"`
+			Params  []any  `json:"params"`
+			ID      int    `json:"id"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Fatalf("decode rpc: %v", err)
@@ -154,7 +154,7 @@ func rpcTestServer(t *testing.T, wantMethod string, result interface{}) *httptes
 		if req.Method != wantMethod {
 			t.Errorf("rpc method = %q, want %q", req.Method, wantMethod)
 		}
-		resp := map[string]interface{}{
+		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      req.ID,
 			"result":  result,
@@ -194,16 +194,16 @@ func TestDevChainFundAccount(t *testing.T) {
 	// Anvil uses anvil_setBalance
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			JSONRPC string        `json:"jsonrpc"`
-			Method  string        `json:"method"`
-			Params  []interface{} `json:"params"`
-			ID      int           `json:"id"`
+			JSONRPC string `json:"jsonrpc"`
+			Method  string `json:"method"`
+			Params  []any  `json:"params"`
+			ID      int    `json:"id"`
 		}
 		json.NewDecoder(r.Body).Decode(&req)
 		if req.Method != "anvil_setBalance" {
 			t.Errorf("method = %q, want %q", req.Method, "anvil_setBalance")
 		}
-		resp := map[string]interface{}{
+		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      req.ID,
 			"result":  nil,

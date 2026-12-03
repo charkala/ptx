@@ -31,7 +31,7 @@ func AssertBalance(rpcURL string, address string, operator string, amount string
 	}
 
 	// Call eth_getBalance
-	result, err := callRPC(rpcURL, "eth_getBalance", []interface{}{address, "latest"})
+	result, err := callRPC(rpcURL, "eth_getBalance", []any{address, "latest"})
 	if err != nil {
 		return nil, fmt.Errorf("eth_getBalance: %w", err)
 	}
@@ -89,7 +89,7 @@ func AssertBalance(rpcURL string, address string, operator string, amount string
 // AssertTxStatus checks a transaction receipt status.
 // expectedStatus must be "success" (status=0x1) or "failed" (status=0x0).
 func AssertTxStatus(rpcURL string, txHash string, expectedStatus string) (*AssertionResult, error) {
-	result, err := callRPC(rpcURL, "eth_getTransactionReceipt", []interface{}{txHash})
+	result, err := callRPC(rpcURL, "eth_getTransactionReceipt", []any{txHash})
 	if err != nil {
 		return nil, fmt.Errorf("eth_getTransactionReceipt: %w", err)
 	}
@@ -135,7 +135,7 @@ func AssertTxStatus(rpcURL string, txHash string, expectedStatus string) (*Asser
 
 // AssertChainID checks the RPC node's chain ID against an expected value.
 func AssertChainID(rpcURL string, expectedID uint64) (*AssertionResult, error) {
-	result, err := callRPC(rpcURL, "eth_chainId", []interface{}{})
+	result, err := callRPC(rpcURL, "eth_chainId", []any{})
 	if err != nil {
 		return nil, fmt.Errorf("eth_chainId: %w", err)
 	}
@@ -174,7 +174,7 @@ func AssertChainID(rpcURL string, expectedID uint64) (*AssertionResult, error) {
 var rpcHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
 // callRPC makes a JSON-RPC 2.0 call and returns the raw result.
-func callRPC(rpcURL string, method string, params []interface{}) (json.RawMessage, error) {
+func callRPC(rpcURL string, method string, params []any) (json.RawMessage, error) {
 	req := rpcRequest{
 		JSONRPC: "2.0",
 		Method:  method,

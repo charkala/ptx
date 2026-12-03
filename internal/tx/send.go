@@ -125,7 +125,7 @@ func (t *Transaction) MaxFeeWei() *big.Int {
 func WaitForReceipt(rpcURL, hash string, timeout time.Duration) (*Receipt, error) {
 	deadline := time.Now().Add(timeout)
 	for {
-		result, err := callRPC(rpcURL, "eth_getTransactionReceipt", []interface{}{hash})
+		result, err := callRPC(rpcURL, "eth_getTransactionReceipt", []any{hash})
 		if err != nil {
 			return nil, fmt.Errorf("eth_getTransactionReceipt: %w", err)
 		}
@@ -162,9 +162,9 @@ func WaitForReceipt(rpcURL, hash string, timeout time.Duration) (*Receipt, error
 }
 
 // rpcUint calls a method whose result is a hex quantity and returns it as uint64.
-func rpcUint(rpcURL, method string, params ...interface{}) (uint64, error) {
+func rpcUint(rpcURL, method string, params ...any) (uint64, error) {
 	if params == nil {
-		params = []interface{}{}
+		params = []any{}
 	}
 	result, err := callRPC(rpcURL, method, params)
 	if err != nil {

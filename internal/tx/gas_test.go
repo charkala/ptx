@@ -16,10 +16,10 @@ func feeHistoryServer(t *testing.T) *httptest.Server {
 
 		switch req.Method {
 		case "eth_feeHistory":
-			resp := map[string]interface{}{
+			resp := map[string]any{
 				"jsonrpc": "2.0",
 				"id":      1,
-				"result": map[string]interface{}{
+				"result": map[string]any{
 					"baseFeePerGas": []string{
 						"0x3b9aca00", // 1 Gwei
 						"0x3b9aca00",
@@ -128,17 +128,17 @@ func TestEstimateLegacyFallback(t *testing.T) {
 		switch req.Method {
 		case "eth_feeHistory":
 			// Return error to trigger legacy fallback.
-			resp := map[string]interface{}{
+			resp := map[string]any{
 				"jsonrpc": "2.0",
 				"id":      1,
-				"error": map[string]interface{}{
+				"error": map[string]any{
 					"code":    -32601,
 					"message": "method not supported",
 				},
 			}
 			json.NewEncoder(w).Encode(resp)
 		case "eth_gasPrice":
-			resp := map[string]interface{}{
+			resp := map[string]any{
 				"jsonrpc": "2.0",
 				"id":      1,
 				"result":  "0x4a817c800", // 20 Gwei

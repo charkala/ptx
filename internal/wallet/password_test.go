@@ -17,9 +17,9 @@ func TestDefaultPassword(t *testing.T) {
 		want      string
 		wantErr   string
 	}{
-		{name: "env_set", env: ptr("s3cret"), want: "s3cret"},
-		{name: "env_set_empty", env: ptr(""), tty: true, want: ""},
-		{name: "env_wins_over_tty", env: ptr("env"), tty: true, ttyInputs: []string{"tty"}, want: "env"},
+		{name: "env_set", env: new("s3cret"), want: "s3cret"},
+		{name: "env_set_empty", env: new(""), tty: true, want: ""},
+		{name: "env_wins_over_tty", env: new("env"), tty: true, ttyInputs: []string{"tty"}, want: "env"},
 		{name: "tty_prompt", tty: true, ttyInputs: []string{"typed"}, want: "typed"},
 		{name: "tty_confirm_match", tty: true, confirm: true, ttyInputs: []string{"pw", "pw"}, want: "pw"},
 		{name: "tty_confirm_mismatch", tty: true, confirm: true, ttyInputs: []string{"pw", "other"}, wantErr: "do not match"},
@@ -66,4 +66,5 @@ func TestDefaultPassword(t *testing.T) {
 	}
 }
 
-func ptr(s string) *string { return &s }
+//go:fix inline
+func ptr(s string) *string { return new(s) }

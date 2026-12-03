@@ -89,7 +89,7 @@ func (dc *DevChain) RPCURL() string {
 func (dc *DevChain) WaitReady(timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
-		_, err := dc.rpcCall("eth_chainId", []interface{}{})
+		_, err := dc.rpcCall("eth_chainId", []any{})
 		if err == nil {
 			return nil
 		}
@@ -102,7 +102,7 @@ func (dc *DevChain) WaitReady(timeout time.Duration) error {
 
 // Snapshot creates an EVM state snapshot and returns the snapshot ID.
 func (dc *DevChain) Snapshot() (string, error) {
-	result, err := dc.rpcCall("evm_snapshot", []interface{}{})
+	result, err := dc.rpcCall("evm_snapshot", []any{})
 	if err != nil {
 		return "", err
 	}
@@ -115,7 +115,7 @@ func (dc *DevChain) Snapshot() (string, error) {
 
 // Revert reverts the EVM state to a previous snapshot.
 func (dc *DevChain) Revert(snapshotID string) error {
-	_, err := dc.rpcCall("evm_revert", []interface{}{snapshotID})
+	_, err := dc.rpcCall("evm_revert", []any{snapshotID})
 	return err
 }
 
@@ -133,7 +133,7 @@ func (dc *DevChain) FundAccount(address string, amountETH string) error {
 		method = "hardhat_setBalance"
 	}
 
-	_, err = dc.rpcCall(method, []interface{}{address, weiHex})
+	_, err = dc.rpcCall(method, []any{address, weiHex})
 	return err
 }
 
@@ -164,12 +164,12 @@ func (dc *DevChain) Command() (string, []string) {
 }
 
 // rpcCall makes a JSON-RPC call to the dev chain.
-func (dc *DevChain) rpcCall(method string, params []interface{}) (json.RawMessage, error) {
+func (dc *DevChain) rpcCall(method string, params []any) (json.RawMessage, error) {
 	type rpcReq struct {
-		JSONRPC string        `json:"jsonrpc"`
-		Method  string        `json:"method"`
-		Params  []interface{} `json:"params"`
-		ID      int           `json:"id"`
+		JSONRPC string `json:"jsonrpc"`
+		Method  string `json:"method"`
+		Params  []any  `json:"params"`
+		ID      int    `json:"id"`
 	}
 
 	body, err := json.Marshal(rpcReq{

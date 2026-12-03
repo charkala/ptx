@@ -33,7 +33,7 @@ func release(asset string, bin []byte) map[string][]byte {
 	sum := sha256.Sum256(bin)
 	return map[string][]byte{
 		asset:           bin,
-		"checksums.txt": []byte(fmt.Sprintf("%x  peth-linux-amd64-other\n%x  %s\n", sum, sum, asset)),
+		"checksums.txt": fmt.Appendf(nil, "%x  peth-linux-amd64-other\n%x  %s\n", sum, sum, asset),
 	}
 }
 

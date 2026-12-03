@@ -272,7 +272,7 @@ func TestRPCSenderSendRaw(t *testing.T) {
 			t.Fatalf("params length = %d, want 1", len(req.Params))
 		}
 
-		resp := map[string]interface{}{
+		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
 			"result":  expectedHash,
@@ -297,10 +297,10 @@ func TestRPCSenderSendRaw(t *testing.T) {
 
 func TestRPCSenderSendRawError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		resp := map[string]interface{}{
+		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
-			"error": map[string]interface{}{
+			"error": map[string]any{
 				"code":    -32000,
 				"message": "insufficient funds",
 			},
@@ -386,17 +386,17 @@ func TestParseValueErrors(t *testing.T) {
 // rpcRequestForTest is used to verify the structure of JSON-RPC requests in tests.
 // It mirrors rpcRequest but with interface{} Params for flexible decoding.
 type rpcRequestForTest struct {
-	JSONRPC string        `json:"jsonrpc"`
-	Method  string        `json:"method"`
-	Params  []interface{} `json:"params"`
-	ID      int           `json:"id"`
+	JSONRPC string `json:"jsonrpc"`
+	Method  string `json:"method"`
+	Params  []any  `json:"params"`
+	ID      int    `json:"id"`
 }
 
 func TestRPCSenderRequestFormat(t *testing.T) {
 	var captured rpcRequestForTest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&captured)
-		resp := map[string]interface{}{
+		resp := map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
 			"result":  "0xhash",

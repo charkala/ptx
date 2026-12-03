@@ -32,7 +32,7 @@ func TestApproveData(t *testing.T) {
 	// Verify address encoding (bytes 4-36): should be left-padded 20-byte address.
 	addrPart := data[4:36]
 	// First 12 bytes should be zero (padding).
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		if addrPart[i] != 0 {
 			t.Errorf("address padding byte %d = 0x%02x, want 0x00", i, addrPart[i])
 		}

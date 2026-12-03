@@ -21,8 +21,8 @@ type typedField struct {
 type typedData struct {
 	Types       map[string][]typedField `json:"types"`
 	PrimaryType string                  `json:"primaryType"`
-	Domain      map[string]interface{}  `json:"domain"`
-	Message     map[string]interface{}  `json:"message"`
+	Domain      map[string]any          `json:"domain"`
+	Message     map[string]any          `json:"message"`
 }
 
 // domainFieldOrder is used to build EIP712Domain when the payload omits it.
@@ -82,7 +82,7 @@ func HashTypedData(jsonBytes []byte) ([]byte, error) {
 }
 
 // hashStruct is keccak256(typeHash || encodeData(fields)).
-func hashStruct(types map[string][]typedField, name string, data map[string]interface{}) ([]byte, error) {
+func hashStruct(types map[string][]typedField, name string, data map[string]any) ([]byte, error) {
 	enc, err := encodeData(types, name, data)
 	if err != nil {
 		return nil, err
@@ -90,7 +90,7 @@ func hashStruct(types map[string][]typedField, name string, data map[string]inte
 	return Keccak256(enc), nil
 }
 
-func encodeData(types map[string][]typedField, name string, data map[string]interface{}) ([]byte, error) {
+func encodeData(types map[string][]typedField, name string, data map[string]any) ([]byte, error) {
 	typeStr, err := encodeType(types, name)
 	if err != nil {
 		return nil, err
@@ -158,14 +158,14 @@ func collectDeps(types map[string][]typedField, typ string, seen map[string]bool
 }
 
 // encodeValue returns the 32-byte encoding of v as type typ.
-func encodeValue(types map[string][]typedField, typ string, v interface{}) ([]byte, error) {
+func encodeValue(types map[string][]typedField, typ string, v any) ([]byte, error) {
 	if strings.HasSuffix(typ, "]") {
 		open := strings.LastIndexByte(typ, '[')
 		if open < 0 {
 			return nil, fmt.Errorf("malformed array type %q", typ)
 		}
 		elemType, size := typ[:open], typ[open+1:len(typ)-1]
-		arr, ok := v.([]interface{})
+		arr, ok := v.([]any)
 		if !ok {
 			return nil, fmt.Errorf("expected array for %s", typ)
 		}
@@ -190,7 +190,7 @@ func encodeValue(types map[string][]typedField, typ string, v interface{}) ([]by
 	}
 
 	if _, ok := types[typ]; ok {
-		m, ok := v.(map[string]interface{})
+		m, ok := v.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("expected object for struct %s", typ)
 		}
@@ -285,7 +285,7 @@ func encodeValue(types map[string][]typedField, typ string, v interface{}) ([]by
 }
 
 // hexValue decodes a 0x-prefixed hex string.
-func hexValue(v interface{}) ([]byte, error) {
+func hexValue(v any) ([]byte, error) {
 	s, ok := v.(string)
 	if !ok {
 		return nil, fmt.Errorf("expected hex string, got %T", v)
@@ -302,7 +302,7 @@ func hexValue(v interface{}) ([]byte, error) {
 }
 
 // intValue parses a JSON number or a decimal/0x-hex string, optionally negative.
-func intValue(v interface{}) (*big.Int, error) {
+func intValue(v any) (*big.Int, error) {
 	var s string
 	switch x := v.(type) {
 	case json.Number:

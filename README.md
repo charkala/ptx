@@ -1,210 +1,219 @@
 # peth
 
-A lightweight CLI wrapper for [Pinchtab](https://github.com/pinchtab/pinchtab) with web3 support. Ships as a single Go binary with no external runtime dependencies.
+A CLI that adds an Ethereum wallet to [Pinchtab](https://github.com/pinchtab/pinchtab) browser automation. One Go binary, no Node, no wallet extension to click through.
 
 | | |
 |---|---|
-| **Language** | Go |
-| **Binary size** | ~6 MB (stripped) |
-| **Tests** | 223 tests, 73% coverage |
-| **Lines of code** | ~11K (53% tests) |
-| **Dependencies** | stdlib only |
+| **Language** | Go 1.26 |
+| **Binary size** | ~7 MB (stripped) |
+| **Tests** | 629 test cases, 81% coverage |
+| **Dependencies** | decred secp256k1, golang.org/x/crypto, golang.org/x/term |
 
-## The Problem
+## Why
 
-Browser automation tools work great for traditional web apps but break down with web3. Wallet extensions (MetaMask, Phantom), transaction signing, chain switching, and dApp interactions can't be automated from the CLI — there's no programmatic interface to the decentralized web stack.
+Wallet extensions like MetaMask want a human to click "Approve". That makes dApps hard to drive from a script, an agent or CI. peth puts its own wallet in the page and lets you approve requests from the command line.
 
-## What peth Does
+## How it works
 
-peth wraps Pinchtab's browser automation and adds first-class web3 support:
-
-- **Connect wallets** — Inject EIP-1193 providers or automate wallet extensions from the CLI
-- **Sign transactions** — Approve, reject, or simulate transactions without manual intervention
-- **Switch chains** — Automate multi-chain workflows across EVM networks
-- **Interact with contracts** — Read and write contract state as part of browser flows
-- **Support Solana** — Phantom-compatible provider injection with ed25519 keystore
-- **Run in CI** — Proper exit codes, `peth assert` commands, and headless mode
+- `peth start` launches Pinchtab with a small Chrome extension. The extension injects an EIP-1193 provider into every page before the page's own scripts run, and announces it through EIP-6963, so wallet pickers (RainbowKit, ConnectKit, Web3Modal) list "peth".
+- Keys stay on disk in Web3 Secret Storage (v3, scrypt) files. They never enter the browser.
+- Read-only calls (`eth_call`, `eth_getBalance` and so on) go from the extension straight to the chain's RPC URL.
+- Requests that need a key (`personal_sign`, `eth_signTypedData_v4`, `eth_sendTransaction`, chain switches) wait in the page until you run `peth dapp approve`, or reject them with `--reject`.
+- Every other browser command passes through to `pinchtab` unchanged.
 
 ## Requirements
 
-- **[Pinchtab](https://github.com/pinchtab/pinchtab)** installed and running
-- **Chrome/Chromium** (managed by Pinchtab)
+- [Pinchtab](https://github.com/pinchtab/pinchtab) v0.15 or later on your `PATH`
+- Chrome or Chromium (Pinchtab manages it)
+- For `devchain`: `anvil` (Foundry) or Hardhat
 
-## Installation
+`peth start` runs `pinchtab config set security.allowEvaluate true`, because peth answers wallet requests through Pinchtab's evaluate endpoint. Any client of that Pinchtab server can then run JavaScript in the page.
+
+## Install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/charkala/peth/main/install.sh | bash
 ```
 
-Or [download a binary directly](https://github.com/charkala/peth/releases/latest).
-
-### Build from source
+The script checks the download against the release's `checksums.txt`. Or [download a binary](https://github.com/charkala/peth/releases/latest), or build it:
 
 ```bash
 git clone https://github.com/charkala/peth.git
 cd peth
-make build    # Binary at bin/peth
+make build    # bin/peth
 ```
 
-## Quick Start
+## Quick start
 
 ```bash
-peth start --headless
-peth wallet create my-wallet
-peth nav https://app.uniswap.org
-peth dapp connect
+peth start
+peth wallet import trader "test test test ... junk"   # or: peth wallet create trader
+peth wallet use trader
 peth chain switch optimism
-peth fill ref:tokenAmount "1.0"
-peth click ref:swapButton
-peth assert tx $HASH --status success
+peth nav https://app.example.xyz
+peth dapp connect              # clicks "Connect Wallet", then picks peth in the modal
+peth snap                      # find refs
+peth fill e12 "1.0"
+peth click e15
+peth dapp approve              # signs and sends what the page asked for
+peth assert tx 0x... --status success
 ```
+
+Wallet commands that sign ask for the keystore password, or read it from `PETH_PASSWORD`.
 
 ## Commands
 
 ### Browser (Pinchtab passthrough)
 
 ```bash
-peth nav <url>             # Navigate to URL
-peth snap                  # Accessibility snapshot
-peth click <ref>           # Click element
-peth type <ref> <text>     # Type into element
-peth press <key>           # Press key
-peth fill <ref> <text>     # Fill form field
-peth hover <ref>           # Hover element
-peth scroll <ref|pixels>   # Scroll
-peth select <ref> <value>  # Select dropdown
-peth focus <ref>           # Focus element
-peth text [--raw]          # Extract text
-peth tabs [new|close]      # Manage tabs
-peth ss [-o file]          # Screenshot
-peth eval <expression>     # Run JavaScript
-peth pdf [options]         # Export PDF
-peth health                # Server status
-peth quick <url>           # Navigate + analyze
+peth nav <url>             # navigate, then show the active wallet and chain to the page
+peth snap                  # accessibility snapshot
+peth click <ref>
+peth type <ref> <text>
+peth fill <ref> <text>
+peth press <key>
+peth hover <ref>
+peth scroll <ref>
+peth select <ref> <value>
+peth text
+peth tabs
+peth screenshot            # ss still works
+peth eval <expression>
+peth health
 ```
+
+Any command peth doesn't know goes to `pinchtab` as is.
 
 ### Wallet
 
 ```bash
-peth wallet create <name>                 # Generate new wallet
-peth wallet import <name> <key|mnemonic>  # Import from key or seed
-peth wallet list                          # List wallets
-peth wallet use <name>                    # Set active wallet
+peth wallet create <name>                 # random key
+peth wallet import <name> <key|mnemonic>  # hex key or BIP-39 phrase (m/44'/60'/0'/0/0)
+peth wallet list
+peth wallet use <name>
+peth wallet sign <name> <message>         # EIP-191 personal_sign; 0x... is read as hex
 ```
 
 ### Chain
 
 ```bash
-peth chain list                           # List all chains
-peth chain switch <name|id>               # Switch active chain
-peth chain add --name Local --rpc http://localhost:8545 --chain-id 31337
+peth chain list
+peth chain switch <name|id>               # also tells an open dApp (chainChanged)
+peth chain add --name local --rpc http://127.0.0.1:8545 --chain-id 31337
 ```
 
-Built-in: Ethereum, Optimism, Polygon, Arbitrum, Base, Avalanche, BSC, zkSync, Linea, Sepolia, and testnets.
+Built in: Ethereum, Optimism, Polygon, Arbitrum, Base, Avalanche, BSC, zkSync, Linea, Sepolia and other testnets, and Hardhat/Anvil on 127.0.0.1:8545.
 
 ### Transactions
 
 ```bash
-peth tx send --to 0x... --value 0.1       # Send transaction
-peth tx send --dry-run                    # Simulate first
-peth tx send --gas-strategy fast          # EIP-1559 gas control
-peth token approve --token <addr> --spender <addr> --amount <n>
+peth tx send --to 0x... --value 0.1              # EIP-1559 when the chain supports it
+peth tx send --to 0x... --value 0.1 --dry-run    # estimate gas only
+peth tx send --to 0x... --value 0.1 --gas-strategy fast
+peth token approve --token 0x... --spender 0x... --amount 1000000
 ```
 
-### dApp Automation
+### dApps
 
 ```bash
-peth dapp connect                         # Auto-detect and connect wallet
-peth run script.yaml                      # Run declarative workflow
-peth wait --event Transfer --contract 0x... --timeout 30s
+peth dapp connect [--ref e7]     # find and click the connect button, pick peth, sign a SIWE message if asked
+peth dapp pending                # list requests waiting for the wallet
+peth dapp approve                # answer them (waits up to --timeout 30s)
+peth dapp approve --max-fee 0.01 # refuse transactions that could pay more than 0.01 ETH in fees
+peth dapp approve --reject       # reject them
+peth wait --event "Transfer(address,address,uint256)" --contract 0x... --timeout 30s
 ```
 
-### Assertions
+### Assertions (exit 1 on failure)
 
 ```bash
-peth assert balance 0x... --gte 1.0       # Check balance (exit 0/1)
-peth assert tx <hash> --status success    # Verify transaction
-peth assert chain --id 10                 # Verify chain ID
+peth assert balance 0x... --gte 1.0
+peth assert tx <hash> --status success
+peth assert chain --id 10
 ```
 
 ### Lifecycle
 
 ```bash
-peth start --headless                     # Start Pinchtab
-peth stop                                 # Stop Pinchtab
-peth update                               # Self-update to latest release
+peth start [--headless] [--port 9867]   # pinchtab server with the peth extension
+peth stop
+peth update                             # self-update, checked against checksums.txt
 ```
 
-### Dev Chains
+### Dev chains
 
 ```bash
-peth devchain start --tool anvil          # Start Anvil/Hardhat
-peth devchain snapshot                    # Save state
-peth devchain revert <id>                 # Restore state
-peth devchain fund <address> 100          # Fund account
+peth devchain start --tool anvil
+peth devchain snapshot
+peth devchain revert <id>
+peth devchain fund <address> 100
+peth devchain stop
 ```
 
-### MCP Server
-
-```bash
-peth mcp --port 3000                      # AI agent integration
-```
-
-### Global Flags
+### Global flags
 
 ```bash
 --host     Pinchtab host (default: localhost)
 --port     Pinchtab port (default: 9867)
---token    Auth token
+--token    Bearer token (or PINCHTAB_TOKEN; PINCHTAB_URL overrides host and port)
 ```
 
-## Scripted Workflows
+## Scripts
+
+Each step runs the peth command it names, so a script does what typing the commands would.
 
 ```yaml
-# script.yaml
-name: swap-on-uniswap
+# swap.yaml
+name: swap
 steps:
-  - nav: https://app.uniswap.org
-  - connect-wallet:
-  - chain: optimism
+  - nav: https://app.example.xyz
+  - connect-wallet:          # peth dapp connect
+  - chain: optimism          # peth chain switch optimism
   - fill:
-      ref: tokenAmount
+      ref: e12
       text: "1.0"
-  - click: swapButton
-  - approve-tx:
+  - click: e15
+  - approve-tx:              # peth dapp approve --max-fee 0.01
       max-gas: "0.01"
+  - assert:                  # peth assert balance 0x... --gte 1.0
+      type: balance
+      address: "0x..."
+      gte: "1.0"
 ```
 
-## Architecture
+```bash
+peth run swap.yaml
+```
 
-Browser commands pass through to `pinchtab` via `exec`. Web3 commands are handled natively in Go.
+## Layout
 
 ```
-cmd/peth/          CLI entry, passthrough dispatch, web3 subcommands
+cmd/peth/         CLI entry, passthrough, web3 subcommands
 internal/
-  client/         Pinchtab HTTP client (interface-based)
-  wallet/         EVM + Solana keystores, EIP-1193 provider
-  chain/          Chain registry, switching, devchain
-  tx/             Transaction builder, signing, ERC-20, gas
-  dapp/           Wallet connection, SIWE
+  client/         Pinchtab HTTP client
+  wallet/         v3 keystore, BIP-39/32 import, EIP-191 signing
+  ethcrypto/      keccak, secp256k1 signing, EIP-55, EIP-712 hashing
+  chain/          chain registry, custom chains
+  tx/             transaction building, EIP-1559/legacy signing, gas, ERC-20, assertions
+  dapp/           embedded browser extension, connect flow, request approval
   script/         YAML workflow runner
-  event/          Contract event listener
-  lifecycle/      Process management
-  update/         Self-update from GitHub releases
-  mcp/            MCP tool server
-testutil/         Shared test helpers
+  event/          contract event listener
+  lifecycle/      Pinchtab process management
+  update/         self-update from GitHub releases
+testutil/         shared test helpers
 ```
 
 ## Development
 
 ```bash
-make build          # Build (stripped, optimized)
-make test           # Run all tests
-make test-race      # With race detector
-make cover-check    # Fail if coverage < 80%
+make build          # stripped binary
+make test
+make test-race
+make cover-check    # fails under 80%
+make dist           # release binaries and checksums.txt
 ```
 
-See [TDD.md](TDD.md) for the full workflow and testing conventions.
+See [TDD.md](TDD.md) for the workflow and testing conventions.
 
 ## License
 

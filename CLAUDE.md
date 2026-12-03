@@ -17,11 +17,11 @@ peth <command> [args...]
     │
     ├── Pinchtab command? → exec pinchtab <command> [args...] (passthrough)
     │   nav, snap, click, type, press, fill, hover, scroll, select,
-    │   focus, text, tabs, ss, eval, pdf, health, quick
+    │   focus, text, tabs, screenshot (ss is renamed), eval, pdf, health, ...
     │
     └── peth command? → handled natively by peth
         wallet, chain, tx, token, dapp, run, wait, assert,
-        devchain, start, stop, version, help
+        devchain, start, stop, update, version, help
 ```
 
 **Example end-to-end flow:**
@@ -32,8 +32,9 @@ peth wallet use my-wallet
 peth nav https://app.uniswap.org
 peth dapp connect
 peth chain switch optimism
-peth fill ref:tokenAmount "1.0"
-peth click ref:swapButton
+peth fill e12 "1.0"
+peth click e15
+peth dapp approve
 peth assert tx $HASH --status success
 ```
 
@@ -45,7 +46,7 @@ peth must produce a **light, efficient, and performant binary**. Every dependenc
 - **No external runtimes** — no Node.js, no bundled interpreters; use Go-native libraries (e.g., `go-ethereum`)
 - **Performance-first** — prefer zero-allocation patterns, avoid unnecessary goroutines or reflection; match Pinchtab's small bundle philosophy
 - **Lean dependencies** — evaluate every new `go get` for size and transitive dependency impact
-- **Pinchtab passthrough** — browser commands shell out to `pinchtab` binary (not reimplemented via HTTP); `internal/client` is only used internally by packages like `dapp` and `script`
+- **Pinchtab passthrough** — browser commands shell out to `pinchtab` binary (not reimplemented via HTTP); `internal/client` is only used internally by `dapp` (state sync, connect, approve). Script steps run peth commands.
 
 ## Commands
 
@@ -79,14 +80,15 @@ cmd/peth/
   passthrough.go    — Pinchtab command passthrough (exec pinchtab)
 internal/
   client/           — Pinchtab HTTP client (used internally by dapp, script)
-  wallet/           — EVM keystore, Solana keystore, EIP-1193 provider, MetaMask automator
-  chain/            — EVM chain registry, switching, custom RPC, devchain (Anvil/Hardhat)
-  tx/               — Transaction builder, signing, interception, ERC-20, simulation, gas
-  dapp/             — Connect wallet flow, SIWE support
-  script/           — Declarative YAML workflow runner
+  ethcrypto/        — keccak, secp256k1 signing, EIP-55, EIP-712 hashing
+  wallet/           — v3 (scrypt) keystore, BIP-39/32 import, EIP-191 signing
+  chain/            — EVM chain registry, custom RPC, devchain (Anvil/Hardhat)
+  tx/               — Transaction builder, EIP-1559/legacy signing, ERC-20, gas, assertions
+  dapp/             — Embedded MV3 extension (EIP-1193/6963 provider), connect flow, request approval
+  script/           — Declarative YAML workflow runner (steps run peth commands)
   event/            — Contract event listener with polling and wait conditions
-  lifecycle/        — Pinchtab process management, Chrome extension loader
-  mcp/              — MCP tool server for AI agent integration
+  lifecycle/        — Pinchtab process management (`pinchtab server -e <ext>`)
+  update/           — Self-update from GitHub releases with checksum check
 testutil/           — Shared test helpers and fixtures
 ```
 
@@ -118,6 +120,6 @@ When tagging a new release:
 
 ## Key Dependencies
 
-- **Go 1.21+** (module: `github.com/charkala/peth`)
-- **Pinchtab** — browser automation engine (must be installed and on PATH)
-- **Standard library only** — crypto primitives use P-256/SHA-256 placeholders (swap to go-ethereum's secp256k1/keccak256 when needed)
+- **Go 1.26+** (module: `github.com/charkala/peth`)
+- **Pinchtab v0.15+** — browser automation engine (must be installed and on PATH); peth answers wallet requests through `/evaluate`, so `peth start` sets `security.allowEvaluate`
+- **Crypto** — `github.com/decred/dcrd/dcrec/secp256k1/v4` and `golang.org/x/crypto` (sha3, scrypt, pbkdf2); `golang.org/x/term` for password prompts. No go-ethereum.

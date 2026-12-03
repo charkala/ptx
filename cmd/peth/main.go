@@ -88,11 +88,23 @@ func run(args []string, stdout, stderr io.Writer, passthrough passthroughFunc, c
 	cmd := remaining[0]
 	cmdArgs := remaining[1:]
 
-	// Pinchtab passthrough commands.
-	// For "nav": if a wallet is active, inject the EIP-1193 provider preload
-	// via CDP before navigating, so wallet-detection SDKs (Privy, Dynamic, etc.)
-	// see window.ethereum during their initialization.
-	if isPinchtabCommand(cmd) {
+	// Explicit connection flags reach passthrough commands through the
+	// environment variables the pinchtab CLI reads.
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "host", "port":
+			os.Setenv("PINCHTAB_URL", fmt.Sprintf("http://%s:%d", *host, *port))
+		case "token":
+			os.Setenv("PINCHTAB_TOKEN", *token)
+		}
+	})
+
+	// Anything peth doesn't implement goes to pinchtab, so new pinchtab
+	// commands work without a peth release.
+	if !isPethCommand(cmd) {
+		if cmd == "ss" { // removed in pinchtab v0.15
+			cmd = "screenshot"
+		}
 		if cmd == "nav" && len(cmdArgs) > 0 {
 			if err := runNavWithPreload(cmdArgs, passthrough, cfg); err != nil {
 				// Non-fatal: fall through to normal nav if preload fails.
@@ -106,12 +118,7 @@ func run(args []string, stdout, stderr io.Writer, passthrough passthroughFunc, c
 
 	// Lazy builders for shared dependencies.
 	makeClient := func() client.Pinchtab {
-		baseURL := fmt.Sprintf("http://%s:%d", *host, *port)
-		var opts []client.Option
-		if *token != "" {
-			opts = append(opts, client.WithToken(*token))
-		}
-		return client.New(baseURL, opts...)
+		return client.FromEnv(fmt.Sprintf("http://%s:%d", *host, *port), *token)
 	}
 
 	makeKeystore := func() (*wallet.Keystore, error) {
@@ -818,11 +825,11 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  focus <ref>            Focus element")
 	fmt.Fprintln(w, "  text [--raw]           Extract readable text")
 	fmt.Fprintln(w, "  tabs [new|close]       Manage tabs")
-	fmt.Fprintln(w, "  ss [-o file]           Screenshot")
+	fmt.Fprintln(w, "  screenshot [-o file]   Screenshot (ss still works)")
 	fmt.Fprintln(w, "  eval <expression>      Evaluate JavaScript")
 	fmt.Fprintln(w, "  pdf [options]          Export page as PDF")
 	fmt.Fprintln(w, "  health                 Check server status")
-	fmt.Fprintln(w, "  quick <url>            Navigate + analyze page")
+	fmt.Fprintln(w, "  <other>                Any other pinchtab command is passed through")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Web3 Commands:")
 	fmt.Fprintln(w, "  wallet create <name>   Generate new wallet")
@@ -850,5 +857,5 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "Flags:")
 	fmt.Fprintln(w, "  --host     Pinchtab host (default: localhost)")
 	fmt.Fprintln(w, "  --port     Pinchtab port (default: 9867)")
-	fmt.Fprintln(w, "  --token    Auth token")
+	fmt.Fprintln(w, "  --token    Auth token (or PINCHTAB_TOKEN; PINCHTAB_URL overrides host/port)")
 }

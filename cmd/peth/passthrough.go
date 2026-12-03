@@ -20,12 +20,13 @@ func (e *exitError) Error() string {
 	return fmt.Sprintf("pinchtab %s exited with code %d", e.cmd, e.code)
 }
 
-// isPinchtabCommand returns true if the command should be passed through to pinchtab.
-func isPinchtabCommand(cmd string) bool {
+// isPethCommand reports whether peth handles cmd itself. Everything else is
+// passed to pinchtab. Note that peth's "wait" shadows pinchtab's; call
+// pinchtab directly for that one.
+func isPethCommand(cmd string) bool {
 	switch cmd {
-	case "nav", "snap", "click", "type", "press", "fill",
-		"hover", "scroll", "select", "focus", "text",
-		"tabs", "ss", "eval", "pdf", "health", "quick":
+	case "version", "help", "--help", "-h", "wallet", "chain", "tx", "token",
+		"assert", "dapp", "run", "wait", "devchain", "start", "stop", "update":
 		return true
 	}
 	return false

@@ -50,12 +50,6 @@ func TestRun(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name:       "unknown command",
-			args:       []string{"bogus"},
-			wantErr:    true,
-			wantErrMsg: "unknown command",
-		},
-		{
 			name:    "no args shows usage",
 			args:    []string{},
 			wantOut: "Usage: peth",
@@ -123,7 +117,10 @@ func TestPassthroughCommands(t *testing.T) {
 		{"focus", []string{"focus", "e3"}, "focus"},
 		{"text", []string{"text"}, "text"},
 		{"tabs", []string{"tabs"}, "tabs"},
-		{"ss", []string{"ss", "-o", "page.jpg"}, "ss"},
+		{"ss is an alias for screenshot", []string{"ss", "-o", "page.jpg"}, "screenshot"},
+		{"screenshot", []string{"screenshot"}, "screenshot"},
+		{"newer pinchtab commands pass through", []string{"find", "Connect"}, "find"},
+		{"unknown commands pass through", []string{"bogus"}, "bogus"},
 		{"eval", []string{"eval", "document.title"}, "eval"},
 		{"pdf", []string{"pdf", "--tab", "TAB1"}, "pdf"},
 		{"health", []string{"health"}, "health"},
@@ -142,6 +139,23 @@ func TestPassthroughCommands(t *testing.T) {
 				t.Errorf("passthrough command = %q, want %q", mock.calledCmd, tt.want)
 			}
 		})
+	}
+}
+
+func TestPassthroughGetsConnectionFlags(t *testing.T) {
+	t.Setenv("PINCHTAB_URL", "")
+	t.Setenv("PINCHTAB_TOKEN", "")
+	var gotURL, gotToken string
+	pt := func(string, []string) error {
+		gotURL, gotToken = os.Getenv("PINCHTAB_URL"), os.Getenv("PINCHTAB_TOKEN")
+		return nil
+	}
+	var out bytes.Buffer
+	if err := run([]string{"--port", "9999", "--token", "tok", "snap"}, &out, &out, pt, testConfig(t)); err != nil {
+		t.Fatal(err)
+	}
+	if gotURL != "http://localhost:9999" || gotToken != "tok" {
+		t.Errorf("env = %q %q", gotURL, gotToken)
 	}
 }
 

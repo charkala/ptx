@@ -201,3 +201,14 @@ func TestLoadCustomInvalidJSON(t *testing.T) {
 		t.Fatal("LoadCustom() with invalid JSON expected error, got nil")
 	}
 }
+
+func TestSaveCustomCreatesDir(t *testing.T) {
+	r := NewRegistry()
+	if _, err := r.AddCustom(CustomChainOpts{Name: "x", ChainID: 777001, RPCURL: "http://127.0.0.1:1"}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "fresh", "chains.json")
+	if err := r.SaveCustom(path); err != nil {
+		t.Fatalf("SaveCustom on fresh dir: %v", err)
+	}
+}

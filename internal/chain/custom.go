@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 )
 
 // CustomChainOpts holds the parameters for adding a custom chain.
@@ -99,6 +100,9 @@ func (r *Registry) SaveCustom(path string) error {
 	data, err := json.MarshalIndent(customs, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal custom chains: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
 	}
 	return os.WriteFile(path, data, 0644)
 }

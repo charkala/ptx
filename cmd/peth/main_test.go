@@ -26,6 +26,7 @@ func noopPassthrough(_ string, _ []string) error { return nil }
 
 func testConfig(t *testing.T) appConfig {
 	t.Helper()
+	t.Setenv("PETH_PASSWORD", "test")
 	dir := t.TempDir()
 	return appConfig{
 		walletDir:        filepath.Join(dir, "wallets"),

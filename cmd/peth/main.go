@@ -232,14 +232,14 @@ func runWallet(args []string, stdout io.Writer, makeKeystore func() (*wallet.Key
 		if err != nil {
 			return err
 		}
-		active, _ := ks.Active()
+		active, _ := ks.ActiveName()
 		if len(keys) == 0 {
 			fmt.Fprintln(stdout, "No wallets found.")
 			return nil
 		}
 		for _, k := range keys {
 			marker := "  "
-			if active != nil && active.Name == k.Name {
+			if active == k.Name {
 				marker = "* "
 			}
 			fmt.Fprintf(stdout, "%s%s  %s\n", marker, k.Name, k.Address)

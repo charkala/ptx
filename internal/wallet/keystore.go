@@ -220,7 +220,7 @@ func (ks *Keystore) Use(name string) error {
 
 // Active returns the currently active wallet, decrypting its private key.
 func (ks *Keystore) Active() (*Key, error) {
-	name, err := ks.activeName()
+	name, err := ks.ActiveName()
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +230,7 @@ func (ks *Keystore) Active() (*Key, error) {
 // ActiveAddress returns the active wallet's checksummed address without
 // decrypting it. It falls back to Get only if the file has no address field.
 func (ks *Keystore) ActiveAddress() (string, error) {
-	name, err := ks.activeName()
+	name, err := ks.ActiveName()
 	if err != nil {
 		return "", err
 	}
@@ -328,7 +328,8 @@ func (ks *Keystore) checkNew(name string) error {
 	return nil
 }
 
-func (ks *Keystore) activeName() (string, error) {
+// ActiveName returns the name of the active wallet without decrypting it.
+func (ks *Keystore) ActiveName() (string, error) {
 	data, err := os.ReadFile(filepath.Join(ks.dir, ".active"))
 	if err != nil {
 		if os.IsNotExist(err) {

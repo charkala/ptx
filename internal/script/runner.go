@@ -4,30 +4,11 @@ package script
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
-
-// ScriptBrowser defines browser automation methods needed by the runner.
-type ScriptBrowser interface {
-	Nav(url string) error
-	Snap() (string, error)
-	Click(ref string) error
-	Fill(ref, text string) error
-	Press(key string) error
-	Eval(js string) (string, error)
-}
-
-// ScriptWallet provides the active wallet address.
-type ScriptWallet interface {
-	Active() (string, error)
-}
-
-// ScriptChain provides chain switching.
-type ScriptChain interface {
-	Switch(nameOrID string) error
-}
 
 // Step represents a single automation step with a discriminated union approach.
 type Step struct {
@@ -100,23 +81,17 @@ type Script struct {
 	Steps []Step
 }
 
-// Runner executes automation scripts.
+// Runner executes automation scripts. Each step becomes a peth command line,
+// so a script does exactly what typing the same commands would.
 type Runner struct {
-	browser ScriptBrowser
-	wallet  ScriptWallet
-	chain   ScriptChain
+	command func(args []string) error
 	// sleepFunc allows tests to override time.Sleep.
 	sleepFunc func(time.Duration)
 }
 
-// NewRunner creates a new Runner with the given dependencies.
-func NewRunner(browser ScriptBrowser, wallet ScriptWallet, chain ScriptChain) *Runner {
-	return &Runner{
-		browser:   browser,
-		wallet:    wallet,
-		chain:     chain,
-		sleepFunc: time.Sleep,
-	}
+// NewRunner returns a Runner that runs each step's command with command.
+func NewRunner(command func(args []string) error) *Runner {
+	return &Runner{command: command, sleepFunc: time.Sleep}
 }
 
 // LoadFile reads and parses a YAML script from a file path.
@@ -145,45 +120,60 @@ func (r *Runner) Run(script *Script) error {
 
 // RunStep executes a single step.
 func (r *Runner) RunStep(step Step) error {
-	switch step.Type {
-	case "nav":
-		return r.browser.Nav(step.Nav.URL)
-	case "snap":
-		_, err := r.browser.Snap()
-		return err
-	case "click":
-		return r.browser.Click(step.Click.Ref)
-	case "fill":
-		return r.browser.Fill(step.Fill.Ref, step.Fill.Text)
-	case "press":
-		return r.browser.Press(step.Press.Key)
-	case "eval":
-		_, err := r.browser.Eval(step.Eval.Expression)
-		return err
-	case "connect-wallet":
-		// Delegate to wallet + browser to perform connect flow.
-		addr, err := r.wallet.Active()
-		if err != nil {
-			return fmt.Errorf("get active wallet: %w", err)
-		}
-		if addr == "" {
-			return fmt.Errorf("no active wallet")
-		}
-		return nil
-	case "chain":
-		return r.chain.Switch(step.Chain.Name)
-	case "approve-tx":
-		// TODO: Implement transaction approval flow.
-		return nil
-	case "wait":
+	if step.Type == "wait" {
 		r.sleepFunc(time.Duration(step.Wait.Seconds) * time.Second)
 		return nil
-	case "assert":
-		// TODO: Implement assertion logic.
-		return nil
-	default:
-		return fmt.Errorf("unknown step type: %s", step.Type)
 	}
+	args, err := stepArgs(step)
+	if err != nil {
+		return err
+	}
+	return r.command(args)
+}
+
+// stepArgs is the peth command line for step.
+func stepArgs(step Step) ([]string, error) {
+	switch step.Type {
+	case "nav":
+		return []string{"nav", step.Nav.URL}, nil
+	case "snap":
+		return []string{"snap"}, nil
+	case "click":
+		return []string{"click", step.Click.Ref}, nil
+	case "fill":
+		return []string{"fill", step.Fill.Ref, step.Fill.Text}, nil
+	case "press":
+		return []string{"press", step.Press.Key}, nil
+	case "eval":
+		return []string{"eval", step.Eval.Expression}, nil
+	case "connect-wallet":
+		return []string{"dapp", "connect"}, nil
+	case "chain":
+		return []string{"chain", "switch", step.Chain.Name}, nil
+	case "approve-tx":
+		args := []string{"dapp", "approve"}
+		if step.ApproveTx.MaxGas != "" {
+			args = append(args, "--max-fee", step.ApproveTx.MaxGas)
+		}
+		return args, nil
+	case "assert":
+		// address/hash are positional; every other key becomes a flag.
+		args := []string{"assert", step.Assert.Type}
+		var flags []string
+		for k, v := range step.Assert.Args {
+			if k == "address" || k == "hash" {
+				args = append(args, v)
+			} else {
+				flags = append(flags, k)
+			}
+		}
+		sort.Strings(flags)
+		for _, k := range flags {
+			args = append(args, "--"+k, step.Assert.Args[k])
+		}
+		return args, nil
+	}
+	return nil, fmt.Errorf("unknown step type: %s", step.Type)
 }
 
 // --- Minimal YAML parser ---

@@ -23,6 +23,8 @@ type Approver struct {
 	Browser  BrowserClient   // receives new state after a chain switch
 	Chains   *chain.Registry // resolves wallet_switchEthereumChain
 	OnSwitch func(*chain.Chain) error
+
+	MaxFee *big.Int // most a transaction may pay in fees, in wei; nil means no cap
 }
 
 // Handle signs or performs req and returns the value for the page.
@@ -127,7 +129,14 @@ func (a *Approver) sendTransaction(req Request) (any, error) {
 		}
 		t.Value = v.String()
 	}
-	res, err := tx.SendTx(a.Chain.RPCURLs[0], a.Key, t, "")
+	rpc := a.Chain.RPCURLs[0]
+	if t, err = tx.Fill(rpc, a.Key, t, ""); err != nil {
+		return nil, err
+	}
+	if fee := t.MaxFeeWei(); a.MaxFee != nil && fee.Cmp(a.MaxFee) > 0 {
+		return nil, &RPCError{4001, fmt.Sprintf("fee up to %s wei is over the %s wei cap", fee, a.MaxFee)}
+	}
+	res, err := tx.SendTx(rpc, a.Key, t, "")
 	if err != nil {
 		return nil, err
 	}

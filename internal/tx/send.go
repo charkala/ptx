@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ type Receipt struct {
 	ContractAddress string
 }
 
-// SendTx fills in missing fields, signs with privKey, and broadcasts.
+// Fill returns a copy of tx with the fields SendTx needs.
 //
 // Fields the caller already set are kept. Otherwise:
 //   - From is derived from privKey (a non-empty From must match it)
@@ -35,8 +36,8 @@ type Receipt struct {
 //   - fees come from RPCGasEstimator with strategy (empty means normal),
 //     unless GasPrice or MaxFeePerGas is set
 //
-// The caller's tx is not modified; SendResult.Tx holds the signed values.
-func SendTx(rpcURL string, privKey []byte, tx *Transaction, strategy GasStrategy) (*SendResult, error) {
+// The caller's tx is not modified.
+func Fill(rpcURL string, privKey []byte, tx *Transaction, strategy GasStrategy) (*Transaction, error) {
 	addr, err := ethcrypto.PrivToAddress(privKey)
 	if err != nil {
 		return nil, err
@@ -79,7 +80,17 @@ func SendTx(rpcURL string, privKey []byte, tx *Transaction, strategy GasStrategy
 		}
 	}
 
-	signed, err := NewLocalSigner().Sign(&t, privKey)
+	return &t, nil
+}
+
+// SendTx fills in missing fields (see Fill), signs with privKey, and
+// broadcasts. SendResult.Tx holds the signed values.
+func SendTx(rpcURL string, privKey []byte, tx *Transaction, strategy GasStrategy) (*SendResult, error) {
+	t, err := Fill(rpcURL, privKey, tx, strategy)
+	if err != nil {
+		return nil, err
+	}
+	signed, err := NewLocalSigner().Sign(t, privKey)
 	if err != nil {
 		return nil, err
 	}
@@ -90,8 +101,22 @@ func SendTx(rpcURL string, privKey []byte, tx *Transaction, strategy GasStrategy
 	if res.Hash == "" {
 		res.Hash = signed.Hash
 	}
-	res.Tx = &t
+	res.Tx = t
 	return res, nil
+}
+
+// MaxFeeWei is the most t can pay in fees: gas limit times the max fee per
+// gas (EIP-1559) or the gas price.
+func (t *Transaction) MaxFeeWei() *big.Int {
+	price := t.MaxFeePerGas
+	if price == "" {
+		price = t.GasPrice
+	}
+	p, err := parseQuantity(price)
+	if err != nil || p == nil {
+		p = new(big.Int)
+	}
+	return p.Mul(p, new(big.Int).SetUint64(t.GasLimit))
 }
 
 // WaitForReceipt polls eth_getTransactionReceipt until the transaction is mined

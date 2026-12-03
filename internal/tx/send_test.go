@@ -369,3 +369,26 @@ func TestSimulateReportsEstimatedGas(t *testing.T) {
 		})
 	}
 }
+
+func TestFillThenMaxFee(t *testing.T) {
+	m := newMockRPC(t)
+	m.on("eth_getTransactionCount", "0x0")
+	m.on("eth_estimateGas", "0x5208")
+	m.fail("eth_feeHistory", "not supported")
+	m.on("eth_gasPrice", "0x64")
+
+	filled, err := Fill(m.srv.URL, testKey(t), &Transaction{To: testToAnvil, ChainID: 56}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.count("eth_sendRawTransaction") != 0 {
+		t.Error("Fill must not broadcast")
+	}
+	if got := filled.MaxFeeWei().String(); got != "2520000" { // 21000 gas * 120 wei
+		t.Errorf("legacy max fee = %s", got)
+	}
+	dyn := &Transaction{GasLimit: 5, MaxFeePerGas: "10", GasPrice: ""}
+	if got := dyn.MaxFeeWei().String(); got != "50" {
+		t.Errorf("1559 max fee = %s", got)
+	}
+}

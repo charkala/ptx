@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -156,6 +158,27 @@ func TestDappPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(stdout.String(), `2  eth_sendTransaction  https://app  [{"to":"0x1"}]`) {
+		t.Errorf("stdout = %q", stdout.String())
+	}
+}
+
+func TestRunScriptUsesCommands(t *testing.T) {
+	cfg := testConfig(t)
+	path := filepath.Join(t.TempDir(), "s.yaml")
+	os.WriteFile(path, []byte("name: smoke\nsteps:\n  - chain: optimism\n  - nav: https://app\n  - click: e4\n"), 0o600)
+	var ran []string
+	pass := func(cmd string, args []string) error { ran = append(ran, cmd+" "+strings.Join(args, " ")); return nil }
+	var stdout bytes.Buffer
+	if err := run([]string{"run", path}, &stdout, &bytes.Buffer{}, pass, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(ran, ",") != "nav https://app,click e4" {
+		t.Errorf("passthrough = %v", ran)
+	}
+	if got := activeChain(cfg.activeChainPath); got != "optimism" {
+		t.Errorf("active chain = %q", got)
+	}
+	if !strings.Contains(stdout.String(), `"smoke" completed`) {
 		t.Errorf("stdout = %q", stdout.String())
 	}
 }

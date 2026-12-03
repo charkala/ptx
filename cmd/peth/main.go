@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -188,7 +189,7 @@ func run(args []string, stdout, stderr io.Writer, passthrough passthroughFunc, c
 
 	// --- Script runner ---
 	case "run":
-		return runScript(cmdArgs, stdout, makeClient, makeKeystore, makeRegistry)
+		return runScript(cmdArgs, stdout, func(a []string) error { return run(a, stdout, stderr, passthrough, cfg) })
 
 	// --- Event listener ---
 	case "wait":
@@ -717,8 +718,24 @@ func runDapp(args []string, stdout io.Writer, b client.Pinchtab, state func() (d
 		fs := flag.NewFlagSet("dapp approve", flag.ContinueOnError)
 		timeout := fs.Duration("timeout", 30*time.Second, "how long to wait for a request")
 		reject := fs.Bool("reject", false, "reject the requests instead of approving them")
+		maxFee := fs.String("max-fee", "", "refuse transactions that could pay more than this in fees (ETH)")
 		if _, err := parseFlags(fs, args[1:]); err != nil {
 			return err
+		}
+		if *maxFee != "" {
+			wei, err := tx.EthToWei(*maxFee)
+			if err != nil {
+				return fmt.Errorf("--max-fee: %w", err)
+			}
+			limit, _ := new(big.Int).SetString(wei, 10)
+			inner := approver
+			approver = func(b client.Pinchtab) (*dapp.Approver, error) {
+				a, err := inner(b)
+				if a != nil {
+					a.MaxFee = limit
+				}
+				return a, err
+			}
 		}
 		n, err := approveRequests(b, approver, *timeout, *reject, "", stdout)
 		if err == nil && n == 0 {
@@ -794,45 +811,13 @@ func compactParams(params []json.RawMessage) string {
 
 // --- Script runner ---
 
-// scriptWalletAdapter adapts wallet.Keystore to script.ScriptWallet.
-type scriptWalletAdapter struct {
-	ks *wallet.Keystore
-}
-
-func (a *scriptWalletAdapter) Active() (string, error) {
-	key, err := a.ks.Active()
-	if err != nil {
-		return "", err
-	}
-	return key.Address, nil
-}
-
-// scriptChainAdapter adapts chain.Switcher to script.ScriptChain.
-type scriptChainAdapter struct {
-	switcher *chain.Switcher
-}
-
-func (a *scriptChainAdapter) Switch(nameOrID string) error {
-	_, err := a.switcher.Switch(nameOrID)
-	return err
-}
-
-func runScript(args []string, stdout io.Writer, makeClient func() client.Pinchtab, makeKeystore func() (*wallet.Keystore, error), makeRegistry func() *chain.Registry) error {
+// runScript runs a YAML script. Each step re-enters run, so it behaves like
+// the same command typed by hand.
+func runScript(args []string, stdout io.Writer, command func([]string) error) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: peth run <script.yaml>")
 	}
-
-	browserClient := makeClient()
-
-	ks, err := makeKeystore()
-	if err != nil {
-		return err
-	}
-
-	reg := makeRegistry()
-	switcher := chain.NewSwitcher(reg, nil)
-
-	runner := script.NewRunner(browserClient, &scriptWalletAdapter{ks}, &scriptChainAdapter{switcher})
+	runner := script.NewRunner(command)
 	s, err := runner.LoadFile(args[0])
 	if err != nil {
 		return err

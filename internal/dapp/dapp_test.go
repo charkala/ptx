@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -182,6 +183,15 @@ func TestApproveSendTransaction(t *testing.T) {
 	_, err = a.Handle(req(t, "eth_sendTransaction", map[string]string{"from": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8", "to": testAddr}))
 	if err == nil {
 		t.Error("expected error when from is not the active wallet")
+	}
+
+	// 21000 gas * 1.2 gwei is over a 1 gwei cap: refuse without sending.
+	raw = ""
+	a.MaxFee = big.NewInt(1e9)
+	_, err = a.Handle(req(t, "eth_sendTransaction", map[string]string{"to": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"}))
+	var rpcErr *RPCError
+	if !errors.As(err, &rpcErr) || rpcErr.Code != 4001 || raw != "" {
+		t.Errorf("over cap: err = %v, raw = %q", err, raw)
 	}
 }
 

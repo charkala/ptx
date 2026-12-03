@@ -192,9 +192,9 @@ func TestRegistryListFilterTestnets(t *testing.T) {
 
 	testnets := map[uint64]bool{
 		11155111: true, // sepolia
-		421614:  true,  // arbitrum-sepolia
-		84532:   true,  // base-sepolia
-		31337:   true,  // hardhat
+		421614:   true, // arbitrum-sepolia
+		84532:    true, // base-sepolia
+		31337:    true, // hardhat
 	}
 
 	for _, c := range chains {

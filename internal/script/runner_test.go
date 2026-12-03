@@ -7,70 +7,82 @@ import (
 	"time"
 )
 
-// call records a mock method invocation.
-type call struct {
-	Method string
-	Args   []string
+// recorder runs no commands; it records the argv each step produces.
+type recorder struct {
+	argv []string
+	fail string // command name that fails
 }
 
-type mockBrowser struct {
-	calls      []call
-	navErr     error
-	snapResult string
-	clickErr   error
-	fillErr    error
-	pressErr   error
-	evalResult string
-	evalErr    error
+func (r *recorder) run(args []string) error {
+	r.argv = append(r.argv, strings.Join(args, " "))
+	if args[0] == r.fail {
+		return fmt.Errorf("%s failed", r.fail)
+	}
+	return nil
 }
 
-func (m *mockBrowser) Nav(url string) error {
-	m.calls = append(m.calls, call{Method: "Nav", Args: []string{url}})
-	return m.navErr
+func TestStepCommands(t *testing.T) {
+	tests := []struct {
+		step Step
+		want string
+	}{
+		{Step{Type: "nav", Nav: NavStep{URL: "https://app"}}, "nav https://app"},
+		{Step{Type: "snap"}, "snap"},
+		{Step{Type: "click", Click: ClickStep{Ref: "e5"}}, "click e5"},
+		{Step{Type: "fill", Fill: FillStep{Ref: "e6", Text: "1.0"}}, "fill e6 1.0"},
+		{Step{Type: "press", Press: PressStep{Key: "Enter"}}, "press Enter"},
+		{Step{Type: "eval", Eval: EvalStep{Expression: "1+1"}}, "eval 1+1"},
+		{Step{Type: "connect-wallet"}, "dapp connect"},
+		{Step{Type: "chain", Chain: ChainStep{Name: "optimism"}}, "chain switch optimism"},
+		{Step{Type: "approve-tx"}, "dapp approve"},
+		{Step{Type: "approve-tx", ApproveTx: ApproveTxStep{MaxGas: "0.01"}}, "dapp approve --max-fee 0.01"},
+		{Step{Type: "assert", Assert: AssertStep{Type: "balance", Args: map[string]string{"gte": "1.0", "address": "0xabc", "chain": "hardhat"}}}, "assert balance 0xabc --chain hardhat --gte 1.0"},
+		{Step{Type: "assert", Assert: AssertStep{Type: "tx", Args: map[string]string{"hash": "0xfeed", "status": "success"}}}, "assert tx 0xfeed --status success"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			rec := &recorder{}
+			if err := NewRunner(rec.run).RunStep(tt.step); err != nil {
+				t.Fatal(err)
+			}
+			if len(rec.argv) != 1 || rec.argv[0] != tt.want {
+				t.Errorf("argv = %q, want %q", rec.argv, tt.want)
+			}
+		})
+	}
 }
 
-func (m *mockBrowser) Snap() (string, error) {
-	m.calls = append(m.calls, call{Method: "Snap"})
-	return m.snapResult, nil
+func TestRunWaitStep(t *testing.T) {
+	var slept time.Duration
+	r := NewRunner((&recorder{}).run)
+	r.sleepFunc = func(d time.Duration) { slept = d }
+	if err := r.RunStep(Step{Type: "wait", Wait: WaitStep{Seconds: 3}}); err != nil {
+		t.Fatal(err)
+	}
+	if slept != 3*time.Second {
+		t.Errorf("slept %v, want 3s", slept)
+	}
 }
 
-func (m *mockBrowser) Click(ref string) error {
-	m.calls = append(m.calls, call{Method: "Click", Args: []string{ref}})
-	return m.clickErr
+func TestRunStopsAtFailedStep(t *testing.T) {
+	rec := &recorder{fail: "click"}
+	err := NewRunner(rec.run).Run(&Script{Steps: []Step{
+		{Type: "nav", Nav: NavStep{URL: "https://example.com"}},
+		{Type: "click", Click: ClickStep{Ref: "e1"}},
+		{Type: "nav", Nav: NavStep{URL: "https://never"}},
+	}})
+	if err == nil || !strings.Contains(err.Error(), "step 2") {
+		t.Fatalf("err = %v, want step 2 failure", err)
+	}
+	if len(rec.argv) != 2 {
+		t.Errorf("ran %v, want stop after step 2", rec.argv)
+	}
 }
 
-func (m *mockBrowser) Fill(ref, text string) error {
-	m.calls = append(m.calls, call{Method: "Fill", Args: []string{ref, text}})
-	return m.fillErr
-}
-
-func (m *mockBrowser) Press(key string) error {
-	m.calls = append(m.calls, call{Method: "Press", Args: []string{key}})
-	return m.pressErr
-}
-
-func (m *mockBrowser) Eval(js string) (string, error) {
-	m.calls = append(m.calls, call{Method: "Eval", Args: []string{js}})
-	return m.evalResult, m.evalErr
-}
-
-type mockWallet struct {
-	addr string
-	err  error
-}
-
-func (m *mockWallet) Active() (string, error) {
-	return m.addr, m.err
-}
-
-type mockChain struct {
-	calls     []call
-	switchErr error
-}
-
-func (m *mockChain) Switch(nameOrID string) error {
-	m.calls = append(m.calls, call{Method: "Switch", Args: []string{nameOrID}})
-	return m.switchErr
+func TestRunUnknownStepType(t *testing.T) {
+	if err := NewRunner((&recorder{}).run).RunStep(Step{Type: "unknown"}); err == nil {
+		t.Fatal("expected error for unknown step type")
+	}
 }
 
 func TestLoadYAML(t *testing.T) {
@@ -87,7 +99,7 @@ steps:
   - eval: "document.title"
 `)
 
-	r := NewRunner(&mockBrowser{}, &mockWallet{}, &mockChain{})
+	r := NewRunner((&recorder{}).run)
 	script, err := r.LoadYAML(yaml)
 	if err != nil {
 		t.Fatalf("LoadYAML() error: %v", err)
@@ -151,7 +163,7 @@ func TestLoadYAMLInvalidFormat(t *testing.T) {
 		{"unknown step", "name: t\nsteps:\n  - bogus: value\n"},
 	}
 
-	r := NewRunner(&mockBrowser{}, &mockWallet{}, &mockChain{})
+	r := NewRunner((&recorder{}).run)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := r.LoadYAML([]byte(tt.yaml))
@@ -159,194 +171,6 @@ func TestLoadYAMLInvalidFormat(t *testing.T) {
 				t.Error("expected error")
 			}
 		})
-	}
-}
-
-func TestRunNavStep(t *testing.T) {
-	browser := &mockBrowser{}
-	r := NewRunner(browser, &mockWallet{}, &mockChain{})
-
-	err := r.RunStep(Step{Type: "nav", Nav: NavStep{URL: "https://example.com"}})
-	if err != nil {
-		t.Fatalf("RunStep(nav) error: %v", err)
-	}
-
-	if len(browser.calls) != 1 || browser.calls[0].Method != "Nav" {
-		t.Fatalf("expected Nav call, got %+v", browser.calls)
-	}
-	if browser.calls[0].Args[0] != "https://example.com" {
-		t.Errorf("Nav URL = %q", browser.calls[0].Args[0])
-	}
-}
-
-func TestRunClickStep(t *testing.T) {
-	browser := &mockBrowser{}
-	r := NewRunner(browser, &mockWallet{}, &mockChain{})
-
-	err := r.RunStep(Step{Type: "click", Click: ClickStep{Ref: "ref:submit"}})
-	if err != nil {
-		t.Fatalf("RunStep(click) error: %v", err)
-	}
-
-	if len(browser.calls) != 1 || browser.calls[0].Method != "Click" {
-		t.Fatalf("expected Click call, got %+v", browser.calls)
-	}
-	if browser.calls[0].Args[0] != "ref:submit" {
-		t.Errorf("Click ref = %q", browser.calls[0].Args[0])
-	}
-}
-
-func TestRunFillStep(t *testing.T) {
-	browser := &mockBrowser{}
-	r := NewRunner(browser, &mockWallet{}, &mockChain{})
-
-	err := r.RunStep(Step{Type: "fill", Fill: FillStep{Ref: "ref:input", Text: "hello"}})
-	if err != nil {
-		t.Fatalf("RunStep(fill) error: %v", err)
-	}
-
-	if len(browser.calls) != 1 || browser.calls[0].Method != "Fill" {
-		t.Fatalf("expected Fill call, got %+v", browser.calls)
-	}
-	if browser.calls[0].Args[0] != "ref:input" || browser.calls[0].Args[1] != "hello" {
-		t.Errorf("Fill args = %+v", browser.calls[0].Args)
-	}
-}
-
-func TestRunConnectWallet(t *testing.T) {
-	wallet := &mockWallet{addr: "0xabc123"}
-	r := NewRunner(&mockBrowser{}, wallet, &mockChain{})
-
-	err := r.RunStep(Step{Type: "connect-wallet"})
-	if err != nil {
-		t.Fatalf("RunStep(connect-wallet) error: %v", err)
-	}
-}
-
-func TestRunConnectWalletNoActive(t *testing.T) {
-	wallet := &mockWallet{err: fmt.Errorf("no active wallet")}
-	r := NewRunner(&mockBrowser{}, wallet, &mockChain{})
-
-	err := r.RunStep(Step{Type: "connect-wallet"})
-	if err == nil {
-		t.Fatal("expected error when no active wallet")
-	}
-}
-
-func TestRunChainSwitch(t *testing.T) {
-	ch := &mockChain{}
-	r := NewRunner(&mockBrowser{}, &mockWallet{addr: "0x1"}, ch)
-
-	err := r.RunStep(Step{Type: "chain", Chain: ChainStep{Name: "optimism"}})
-	if err != nil {
-		t.Fatalf("RunStep(chain) error: %v", err)
-	}
-
-	if len(ch.calls) != 1 || ch.calls[0].Args[0] != "optimism" {
-		t.Errorf("expected Switch(optimism), got %+v", ch.calls)
-	}
-}
-
-func TestRunWaitStep(t *testing.T) {
-	var sleptDuration time.Duration
-	r := NewRunner(&mockBrowser{}, &mockWallet{}, &mockChain{})
-	r.sleepFunc = func(d time.Duration) {
-		sleptDuration = d
-	}
-
-	err := r.RunStep(Step{Type: "wait", Wait: WaitStep{Seconds: 3}})
-	if err != nil {
-		t.Fatalf("RunStep(wait) error: %v", err)
-	}
-
-	if sleptDuration != 3*time.Second {
-		t.Errorf("slept %v, want 3s", sleptDuration)
-	}
-}
-
-func TestRunFullScript(t *testing.T) {
-	browser := &mockBrowser{}
-	ch := &mockChain{}
-	wallet := &mockWallet{addr: "0xabc"}
-
-	r := NewRunner(browser, wallet, ch)
-	r.sleepFunc = func(d time.Duration) {} // no-op for tests
-
-	script := &Script{
-		Name: "full-test",
-		Steps: []Step{
-			{Type: "nav", Nav: NavStep{URL: "https://app.example.com"}},
-			{Type: "click", Click: ClickStep{Ref: "ref:connect"}},
-			{Type: "connect-wallet"},
-			{Type: "chain", Chain: ChainStep{Name: "optimism"}},
-			{Type: "fill", Fill: FillStep{Ref: "ref:amount", Text: "1.0"}},
-			{Type: "wait", Wait: WaitStep{Seconds: 1}},
-			{Type: "click", Click: ClickStep{Ref: "ref:swap"}},
-		},
-	}
-
-	if err := r.Run(script); err != nil {
-		t.Fatalf("Run() error: %v", err)
-	}
-
-	// Verify browser calls in order.
-	expectedMethods := []string{"Nav", "Click", "Fill", "Click"}
-	var browserMethods []string
-	for _, c := range browser.calls {
-		browserMethods = append(browserMethods, c.Method)
-	}
-
-	if len(browserMethods) != len(expectedMethods) {
-		t.Fatalf("browser calls = %v, want %v", browserMethods, expectedMethods)
-	}
-	for i, m := range expectedMethods {
-		if browserMethods[i] != m {
-			t.Errorf("browser call[%d] = %q, want %q", i, browserMethods[i], m)
-		}
-	}
-
-	// Verify chain switch.
-	if len(ch.calls) != 1 || ch.calls[0].Args[0] != "optimism" {
-		t.Errorf("chain calls = %+v", ch.calls)
-	}
-}
-
-func TestRunStepError(t *testing.T) {
-	browser := &mockBrowser{
-		clickErr: fmt.Errorf("element not found"),
-	}
-
-	r := NewRunner(browser, &mockWallet{addr: "0x1"}, &mockChain{})
-
-	script := &Script{
-		Name: "error-test",
-		Steps: []Step{
-			{Type: "nav", Nav: NavStep{URL: "https://example.com"}},
-			{Type: "click", Click: ClickStep{Ref: "ref:missing"}},
-			{Type: "nav", Nav: NavStep{URL: "https://should-not-reach.com"}},
-		},
-	}
-
-	err := r.Run(script)
-	if err == nil {
-		t.Fatal("expected error")
-	}
-
-	if !strings.Contains(err.Error(), "step 2") {
-		t.Errorf("error should mention step 2: %v", err)
-	}
-
-	// Only 2 browser calls: Nav + failed Click. Third step should not run.
-	if len(browser.calls) != 2 {
-		t.Errorf("expected 2 browser calls, got %d: %+v", len(browser.calls), browser.calls)
-	}
-}
-
-func TestRunUnknownStepType(t *testing.T) {
-	r := NewRunner(&mockBrowser{}, &mockWallet{}, &mockChain{})
-	err := r.RunStep(Step{Type: "unknown"})
-	if err == nil {
-		t.Fatal("expected error for unknown step type")
 	}
 }
 
@@ -359,7 +183,7 @@ steps:
   - click: ref:btn
 `)
 
-	r := NewRunner(&mockBrowser{}, &mockWallet{}, &mockChain{})
+	r := NewRunner((&recorder{}).run)
 	script, err := r.LoadYAML(yaml)
 	if err != nil {
 		t.Fatalf("LoadYAML() error: %v", err)
@@ -376,7 +200,7 @@ steps:
   - press: Enter
 `)
 
-	r := NewRunner(&mockBrowser{}, &mockWallet{}, &mockChain{})
+	r := NewRunner((&recorder{}).run)
 	script, err := r.LoadYAML(yaml)
 	if err != nil {
 		t.Fatalf("LoadYAML() error: %v", err)

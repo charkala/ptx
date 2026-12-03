@@ -3,16 +3,11 @@ package tx
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"strings"
 )
@@ -51,6 +46,9 @@ type SignedTransaction struct {
 type SendResult struct {
 	Hash   string
 	Status string
+	// Tx is the transaction as signed, with nonce, gas, and fees filled in.
+	// Set by SendTx; nil from RPCSender.SendRaw.
+	Tx *Transaction
 }
 
 // Builder constructs Transaction structs using a chainable API.
@@ -65,6 +63,7 @@ type Builder struct {
 	maxFeePerGas         string
 	maxPriorityFeePerGas string
 	chainID              uint64
+	err                  error // first invalid input; returned by Build()
 }
 
 // NewBuilder creates a new transaction Builder.
@@ -85,21 +84,36 @@ func (b *Builder) To(addr string) *Builder {
 }
 
 // Value sets the transfer amount in ETH, converting to wei.
+// Unparseable or negative input makes Build() return an error.
 func (b *Builder) Value(amount string) *Builder {
 	wei, err := EthToWei(amount)
+	if err == nil && strings.HasPrefix(wei, "-") {
+		err = fmt.Errorf("negative ETH value: %q", amount)
+	}
 	if err != nil {
-		// Store raw; Build() will re-validate
-		b.value = amount
+		b.setErr(fmt.Errorf("invalid value: %w", err))
 		return b
 	}
 	b.value = wei
 	return b
 }
 
-// ValueWei sets the transfer amount in raw wei.
+// ValueWei sets the transfer amount in raw wei (decimal or 0x hex).
+// Unparseable or negative input makes Build() return an error.
 func (b *Builder) ValueWei(wei string) *Builder {
+	if _, err := parseQuantity(wei); err != nil {
+		b.setErr(fmt.Errorf("invalid value: %w", err))
+		return b
+	}
 	b.value = wei
 	return b
+}
+
+// setErr records the first builder error.
+func (b *Builder) setErr(err error) {
+	if b.err == nil {
+		b.err = err
+	}
 }
 
 // Data sets the transaction call data.
@@ -134,6 +148,9 @@ func (b *Builder) ChainID(id uint64) *Builder {
 
 // Build validates and returns the Transaction.
 func (b *Builder) Build() (*Transaction, error) {
+	if b.err != nil {
+		return nil, b.err
+	}
 	if b.to == "" {
 		return nil, fmt.Errorf("missing To address")
 	}
@@ -158,57 +175,6 @@ func (b *Builder) Build() (*Transaction, error) {
 		MaxFeePerGas:         b.maxFeePerGas,
 		MaxPriorityFeePerGas: b.maxPriorityFeePerGas,
 		ChainID:              b.chainID,
-	}, nil
-}
-
-// Signer signs transactions with a private key.
-type Signer interface {
-	Sign(tx *Transaction, privateKey []byte) (*SignedTransaction, error)
-}
-
-// LocalSigner signs transactions locally using ECDSA.
-type LocalSigner struct{}
-
-// NewLocalSigner creates a new LocalSigner.
-func NewLocalSigner() *LocalSigner {
-	return &LocalSigner{}
-}
-
-// Sign creates a deterministic hash of the transaction fields and signs with ECDSA.
-// TODO: Replace P-256 with secp256k1 and use RLP encoding when go-ethereum is available.
-func (s *LocalSigner) Sign(tx *Transaction, privateKey []byte) (*SignedTransaction, error) {
-	// Create deterministic hash of transaction fields.
-	txData := fmt.Sprintf("%s|%s|%s|%x|%d|%d|%s|%d",
-		tx.From, tx.To, tx.Value, tx.Data, tx.Nonce, tx.GasLimit, tx.GasPrice, tx.ChainID)
-	txHash := sha256.Sum256([]byte(txData))
-
-	// Reconstruct ECDSA private key from raw bytes.
-	// TODO: Replace P-256 with secp256k1 when go-ethereum is available.
-	curve := elliptic.P256()
-	privKey := new(ecdsa.PrivateKey)
-	privKey.PublicKey.Curve = curve
-	privKey.D = new(big.Int).SetBytes(privateKey)
-	privKey.PublicKey.X, privKey.PublicKey.Y = curve.ScalarBaseMult(privateKey)
-
-	r, sigS, err := ecdsa.Sign(rand.Reader, privKey, txHash[:])
-	if err != nil {
-		return nil, fmt.Errorf("sign transaction: %w", err)
-	}
-
-	// Encode signature as raw bytes (r || s).
-	sig := append(r.Bytes(), sigS.Bytes()...)
-
-	// Build raw tx: hash + signature (placeholder format).
-	// TODO: Use proper RLP encoding when go-ethereum is available.
-	rawTx := append(txHash[:], sig...)
-
-	return &SignedTransaction{
-		RawTx: rawTx,
-		Hash:  "0x" + hex.EncodeToString(txHash[:]),
-		From:  tx.From,
-		To:    tx.To,
-		Value: tx.Value,
-		Nonce: tx.Nonce,
 	}, nil
 }
 
@@ -325,8 +291,15 @@ func EthToWei(eth string) (string, error) {
 		fracPart = parts[1]
 	}
 
-	// Truncate or pad fractional part to 18 digits.
+	if !isDigits(intPart) || (fracPart != "" && !isDigits(fracPart)) || (parts[0] == "" && fracPart == "") {
+		return "", fmt.Errorf("invalid ETH value: %q", eth)
+	}
+
+	// Pad fractional part to 18 digits. Digits beyond wei precision must be zero.
 	if len(fracPart) > 18 {
+		if strings.TrimRight(fracPart[18:], "0") != "" {
+			return "", fmt.Errorf("invalid ETH value: %q has more than 18 decimal places", eth)
+		}
 		fracPart = fracPart[:18]
 	}
 	for len(fracPart) < 18 {
@@ -347,6 +320,19 @@ func EthToWei(eth string) (string, error) {
 	}
 
 	return weiStr, nil
+}
+
+// isDigits reports whether s is non-empty and only ASCII digits.
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // WeiToEth converts a wei decimal string to an ETH amount string.

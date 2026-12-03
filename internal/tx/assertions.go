@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // AssertionResult holds the outcome of an assertion check.
@@ -169,6 +170,9 @@ func AssertChainID(rpcURL string, expectedID uint64) (*AssertionResult, error) {
 	}, nil
 }
 
+// rpcHTTPClient bounds each JSON-RPC round trip so a hung node can't block forever.
+var rpcHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
 // callRPC makes a JSON-RPC 2.0 call and returns the raw result.
 func callRPC(rpcURL string, method string, params []interface{}) (json.RawMessage, error) {
 	req := rpcRequest{
@@ -183,7 +187,7 @@ func callRPC(rpcURL string, method string, params []interface{}) (json.RawMessag
 		return nil, err
 	}
 
-	resp, err := http.Post(rpcURL, "application/json", bytes.NewReader(body))
+	resp, err := rpcHTTPClient.Post(rpcURL, "application/json", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

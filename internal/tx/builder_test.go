@@ -1,13 +1,11 @@
 package tx
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -49,6 +47,32 @@ func TestBuilderChaining(t *testing.T) {
 	}
 	if tx.ChainID != 1 {
 		t.Errorf("ChainID = %d, want 1", tx.ChainID)
+	}
+}
+
+func TestBuilderValueErrors(t *testing.T) {
+	tests := []struct {
+		name  string
+		build func(b *Builder) *Builder
+	}{
+		{"letters", func(b *Builder) *Builder { return b.Value("abc") }},
+		{"multiple dots", func(b *Builder) *Builder { return b.Value("1.2.3") }},
+		{"empty", func(b *Builder) *Builder { return b.Value("") }},
+		{"negative", func(b *Builder) *Builder { return b.Value("-1") }},
+		{"wei letters", func(b *Builder) *Builder { return b.ValueWei("12abc") }},
+		{"wei negative", func(b *Builder) *Builder { return b.ValueWei("-5") }},
+		{"error survives later valid value", func(b *Builder) *Builder { return b.Value("abc").Value("1") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := NewBuilder().
+				From("0x1234567890abcdef1234567890abcdef12345678").
+				To("0xabcdefabcdefabcdefabcdefabcdefabcdefabcd")
+			_, err := tt.build(b).Build()
+			if err == nil || !strings.Contains(err.Error(), "value") {
+				t.Errorf("Build() error = %v, want value error", err)
+			}
+		})
 	}
 }
 
@@ -222,63 +246,6 @@ func TestParseValue(t *testing.T) {
 	}
 }
 
-func TestLocalSignerSign(t *testing.T) {
-	signer := NewLocalSigner()
-
-	// Generate a test key.
-	// TODO: Replace P-256 with secp256k1 when go-ethereum is available.
-	privKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("GenerateKey() returned error: %v", err)
-	}
-	privBytes := privKey.D.Bytes()
-	if len(privBytes) < 32 {
-		padded := make([]byte, 32)
-		copy(padded[32-len(privBytes):], privBytes)
-		privBytes = padded
-	}
-
-	tx := &Transaction{
-		From:     "0x1234567890abcdef1234567890abcdef12345678",
-		To:       "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd",
-		Value:    "1000000000000000000",
-		Nonce:    1,
-		GasLimit: 21000,
-		GasPrice: "20000000000",
-		ChainID:  1,
-	}
-
-	signed, err := signer.Sign(tx, privBytes)
-	if err != nil {
-		t.Fatalf("Sign() returned error: %v", err)
-	}
-
-	if signed.Hash == "" {
-		t.Error("Sign() returned empty hash")
-	}
-	if len(signed.RawTx) == 0 {
-		t.Error("Sign() returned empty raw tx")
-	}
-	if signed.From != tx.From {
-		t.Errorf("From = %q, want %q", signed.From, tx.From)
-	}
-	if signed.To != tx.To {
-		t.Errorf("To = %q, want %q", signed.To, tx.To)
-	}
-	if signed.Value != tx.Value {
-		t.Errorf("Value = %q, want %q", signed.Value, tx.Value)
-	}
-
-	// Verify deterministic hash (same tx + same key = same hash).
-	signed2, err := signer.Sign(tx, privBytes)
-	if err != nil {
-		t.Fatalf("Sign() second call returned error: %v", err)
-	}
-	if signed.Hash != signed2.Hash {
-		t.Errorf("Sign() not deterministic: hash1=%q, hash2=%q", signed.Hash, signed2.Hash)
-	}
-}
-
 func TestRPCSenderSendRaw(t *testing.T) {
 	expectedHash := "0xabc123def456"
 
@@ -373,6 +340,11 @@ func TestEthToWeiErrors(t *testing.T) {
 	}{
 		{"empty", ""},
 		{"multiple dots", "1.2.3"},
+		{"letters", "abc"},
+		{"mixed", "1.5eth"},
+		{"only dot", "."},
+		{"sub-wei precision", "0.0000000000000000001"},
+		{"exponent", "1e18"},
 	}
 
 	for _, tt := range tests {

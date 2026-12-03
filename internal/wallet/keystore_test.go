@@ -360,12 +360,22 @@ func TestKeystoreEncryption(t *testing.T) {
 		t.Error("plaintext private key found in wallet file")
 	}
 
-	// File should be valid JSON with expected fields
+	// File should be Web3 Secret Storage v3 JSON plus peth metadata.
 	var stored struct {
-		Name         string `json:"name"`
-		Address      string `json:"address"`
-		EncryptedKey string `json:"encrypted_key"`
-		CreatedAt    string `json:"created_at"`
+		Name      string `json:"name"`
+		Address   string `json:"address"`
+		CreatedAt string `json:"created_at"`
+		ID        string `json:"id"`
+		Version   int    `json:"version"`
+		Crypto    struct {
+			Cipher    string `json:"cipher"`
+			KDF       string `json:"kdf"`
+			KDFParams struct {
+				N, R, P, DKLen int
+			} `json:"kdfparams"`
+			MAC string `json:"mac"`
+		} `json:"crypto"`
+		EncryptedKey *string `json:"encrypted_key"`
 	}
 	if err := json.Unmarshal(data, &stored); err != nil {
 		t.Fatalf("wallet file is not valid JSON: %v", err)
@@ -373,11 +383,31 @@ func TestKeystoreEncryption(t *testing.T) {
 	if stored.Name != "encrypted-test" {
 		t.Errorf("stored name = %q, want %q", stored.Name, "encrypted-test")
 	}
-	if stored.EncryptedKey == "" {
-		t.Error("encrypted_key is empty")
+	if stored.Version != 3 || stored.ID == "" {
+		t.Errorf("version/id = %d/%q, want 3/non-empty", stored.Version, stored.ID)
 	}
-	if stored.Address == "" {
-		t.Error("address is empty")
+	if stored.Address != "f39fd6e51aad88f6f4ce6ab8827279cfffb92266" {
+		t.Errorf("address = %q, want lowercase hex without 0x (geth format)", stored.Address)
+	}
+	c := stored.Crypto
+	if c.Cipher != "aes-128-ctr" || c.KDF != "scrypt" || c.MAC == "" || c.KDFParams.DKLen != 32 {
+		t.Errorf("unexpected crypto section: %+v", c)
+	}
+	if c.KDFParams.N != scryptN || c.KDFParams.R != 8 || c.KDFParams.P != 1 {
+		t.Errorf("scrypt params = %+v, want n=%d r=8 p=1", c.KDFParams, scryptN)
+	}
+	if stored.EncryptedKey != nil {
+		t.Error("legacy encrypted_key field written")
+	}
+	if standardScryptN != 262144 {
+		t.Errorf("standardScryptN = %d, want 262144", standardScryptN)
+	}
+	info, err := os.Stat(filepath.Join(dir, "encrypted-test.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Errorf("file mode = %v, want 0600", info.Mode().Perm())
 	}
 }
 
@@ -488,4 +518,56 @@ func hexNibble(c byte) (byte, error) {
 		return c - 'A' + 10, nil
 	}
 	return 0, fmt.Errorf("invalid hex char: %c", c)
+}
+
+func TestKeystoreImportMnemonicDerivesBIP44(t *testing.T) {
+	tests := []struct {
+		name    string
+		phrase  string
+		index   uint32
+		want    string
+		wantErr string
+	}{
+		{"anvil_0", anvilMnemonic, 0, "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", ""},
+		{"anvil_1", anvilMnemonic, 1, "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", ""},
+		{"extra_whitespace", "  test test test test test test\ttest test test test test   junk ", 0, "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", ""},
+		{"bad_checksum", strings.Repeat("test ", 12), 0, "", "checksum"},
+		{"typo", "test test test test test test test test test test test junkk", 0, "", "wordlist"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			ks, _ := NewKeystore(dir)
+			key, err := ks.ImportMnemonic("m", tc.phrase, tc.index)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want containing %q", err, tc.wantErr)
+				}
+				if _, statErr := os.Stat(filepath.Join(dir, "m.json")); !os.IsNotExist(statErr) {
+					t.Error("wallet file written despite invalid mnemonic")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ImportMnemonic: %v", err)
+			}
+			if key.Address != tc.want {
+				t.Errorf("address = %s, want %s", key.Address, tc.want)
+			}
+		})
+	}
+}
+
+func TestKeystoreImportRoutesMnemonicToIndex0(t *testing.T) {
+	ks, _ := NewKeystore(t.TempDir())
+	key, err := ks.Import("anvil", anvilMnemonic)
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	if key.Address != "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266" {
+		t.Errorf("address = %s", key.Address)
+	}
+	if _, err := ks.Import("short", "test test test"); err == nil || !strings.Contains(err.Error(), "12, 15, 18, 21 or 24") {
+		t.Errorf("3-word import err = %v, want word-count error", err)
+	}
 }

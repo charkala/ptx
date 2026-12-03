@@ -41,6 +41,11 @@ func (r *Registry) AddCustom(opts CustomChainOpts) (*Chain, error) {
 		c.ExplorerURLs = []string{opts.ExplorerURL}
 	}
 
+	// A custom chain may replace a built-in one with the same ID, e.g. a
+	// devchain on 31337 or a private RPC for mainnet. It is then saved as custom.
+	if r.builtinIDs[c.ID] {
+		r.unregister(c.ID)
+	}
 	if err := r.Add(c); err != nil {
 		return nil, err
 	}

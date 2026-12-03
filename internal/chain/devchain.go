@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 // DevCommander abstracts subprocess execution for testability.
@@ -49,7 +50,7 @@ func (dc *DevChain) Start() error {
 		return fmt.Errorf("devchain is already running")
 	}
 
-	name, args := dc.buildCommand()
+	name, args := dc.Command()
 
 	proc, err := dc.commander.Start(name, args...)
 	if err != nil {
@@ -81,7 +82,22 @@ func (dc *DevChain) RPCURL() string {
 	if dc.rpcURLOverride != "" {
 		return dc.rpcURLOverride
 	}
-	return fmt.Sprintf("http://localhost:%d", dc.opts.Port)
+	return fmt.Sprintf("http://127.0.0.1:%d", dc.opts.Port)
+}
+
+// WaitReady polls eth_chainId until the node answers or timeout passes.
+func (dc *DevChain) WaitReady(timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		_, err := dc.rpcCall("eth_chainId", []interface{}{})
+		if err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("devchain at %s not ready after %s: %w", dc.RPCURL(), timeout, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // Snapshot creates an EVM state snapshot and returns the snapshot ID.
@@ -121,8 +137,8 @@ func (dc *DevChain) FundAccount(address string, amountETH string) error {
 	return err
 }
 
-// buildCommand returns the command name and arguments for starting the chain.
-func (dc *DevChain) buildCommand() (string, []string) {
+// Command returns the command name and arguments for starting the chain.
+func (dc *DevChain) Command() (string, []string) {
 	port := strconv.Itoa(dc.opts.Port)
 
 	if dc.opts.Tool == "hardhat" {

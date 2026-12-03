@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 )
 
 // mockProcess implements DevProcess for testing.
@@ -125,14 +127,14 @@ func TestDevChainStop(t *testing.T) {
 func TestDevChainRPCURL(t *testing.T) {
 	dc := NewDevChain(DevChainOpts{Tool: "anvil", Port: 8545})
 	url := dc.RPCURL()
-	if url != "http://localhost:8545" {
-		t.Errorf("RPCURL() = %q, want %q", url, "http://localhost:8545")
+	if url != "http://127.0.0.1:8545" {
+		t.Errorf("RPCURL() = %q, want %q", url, "http://127.0.0.1:8545")
 	}
 
 	dc2 := NewDevChain(DevChainOpts{Tool: "hardhat", Port: 9000})
 	url2 := dc2.RPCURL()
-	if url2 != "http://localhost:9000" {
-		t.Errorf("RPCURL() = %q, want %q", url2, "http://localhost:9000")
+	if url2 != "http://127.0.0.1:9000" {
+		t.Errorf("RPCURL() = %q, want %q", url2, "http://127.0.0.1:9000")
 	}
 }
 
@@ -227,4 +229,32 @@ func containsArg(args []string, flag, value string) bool {
 		}
 	}
 	return false
+}
+
+func TestDevChainCommandAndRPCURL(t *testing.T) {
+	dc := NewDevChain(DevChainOpts{Tool: "anvil", Port: 8600, ChainID: 31337})
+	name, args := dc.Command()
+	if name != "anvil" || strings.Join(args, " ") != "--port 8600 --chain-id 31337" {
+		t.Errorf("Command() = %s %v", name, args)
+	}
+	if dc.RPCURL() != "http://127.0.0.1:8600" {
+		t.Errorf("RPCURL() = %s", dc.RPCURL())
+	}
+}
+
+func TestDevChainWaitReady(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"0x7a69"}`))
+	}))
+	defer srv.Close()
+	dc := NewDevChain(DevChainOpts{})
+	dc.rpcURLOverride = srv.URL
+	if err := dc.WaitReady(time.Second); err != nil {
+		t.Fatalf("WaitReady() = %v", err)
+	}
+
+	down := NewDevChain(DevChainOpts{Port: 1})
+	if err := down.WaitReady(300 * time.Millisecond); err == nil {
+		t.Fatal("WaitReady() on closed port expected error")
+	}
 }

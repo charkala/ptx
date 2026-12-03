@@ -50,7 +50,7 @@ var builtinChains = []Chain{
 	{ID: 11155111, Name: "sepolia", ShortName: "sep", NativeCurrency: Currency{"Sepolia Ether", "SEP", 18}, RPCURLs: []string{"https://rpc.sepolia.org"}, ExplorerURLs: []string{"https://sepolia.etherscan.io"}, Testnet: true},
 	{ID: 421614, Name: "arbitrum-sepolia", ShortName: "arb-sep", NativeCurrency: Currency{"Ether", "ETH", 18}, RPCURLs: []string{"https://sepolia-rollup.arbitrum.io/rpc"}, ExplorerURLs: []string{"https://sepolia.arbiscan.io"}, Testnet: true},
 	{ID: 84532, Name: "base-sepolia", ShortName: "base-sep", NativeCurrency: Currency{"Ether", "ETH", 18}, RPCURLs: []string{"https://sepolia.base.org"}, ExplorerURLs: []string{"https://sepolia.basescan.org"}, Testnet: true},
-	{ID: 31337, Name: "hardhat", ShortName: "hh", NativeCurrency: Currency{"Ether", "ETH", 18}, RPCURLs: []string{"http://localhost:8545"}, ExplorerURLs: nil, Testnet: true},
+	{ID: 31337, Name: "hardhat", ShortName: "hh", NativeCurrency: Currency{"Ether", "ETH", 18}, RPCURLs: []string{"http://127.0.0.1:8545"}, ExplorerURLs: nil, Testnet: true},
 }
 
 // NewRegistry creates a Registry pre-loaded with built-in EVM chains.
@@ -127,16 +127,25 @@ func (r *Registry) Remove(id uint64) error {
 	if r.builtinIDs[id] {
 		return fmt.Errorf("cannot remove built-in chain %d", id)
 	}
-	c, ok := r.byID[id]
-	if !ok {
+	if _, ok := r.byID[id]; !ok {
 		return fmt.Errorf("%w: %d", ErrChainNotFound, id)
 	}
+	r.unregister(id)
+	return nil
+}
+
+// unregister drops a chain and its name mappings, built-in or not.
+func (r *Registry) unregister(id uint64) {
+	c, ok := r.byID[id]
+	if !ok {
+		return
+	}
 	delete(r.byID, id)
+	delete(r.builtinIDs, id)
 	delete(r.byName, strings.ToLower(c.Name))
 	if c.ShortName != "" {
 		delete(r.byName, strings.ToLower(c.ShortName))
 	}
-	return nil
 }
 
 // ParseChainID resolves a user-provided string to a numeric chain ID.

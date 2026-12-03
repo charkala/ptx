@@ -90,16 +90,45 @@ func TestAddCustomChainValidation(t *testing.T) {
 
 func TestAddCustomChainDuplicateID(t *testing.T) {
 	r := NewRegistry()
+	opts := CustomChainOpts{Name: "mine", ChainID: 999, RPCURL: "https://rpc.example.com"}
+	if _, err := r.AddCustom(opts); err != nil {
+		t.Fatal(err)
+	}
+	opts.Name = "mine-again"
+	if _, err := r.AddCustom(opts); err == nil {
+		t.Fatal("AddCustom() with duplicate custom chain ID expected error, got nil")
+	}
+}
 
-	opts := CustomChainOpts{
-		Name:    "fake-ethereum",
-		ChainID: 1, // ethereum already exists
-		RPCURL:  "https://rpc.example.com",
+func TestAddCustomOverridesBuiltin(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "chains.json")
+
+	r := NewRegistry()
+	c, err := r.AddCustom(CustomChainOpts{Name: "devchain", ChainID: 31337, RPCURL: "http://localhost:8546"})
+	if err != nil {
+		t.Fatalf("AddCustom() over built-in chain: %v", err)
+	}
+	if c.RPCURLs[0] != "http://localhost:8546" {
+		t.Errorf("RPC = %s", c.RPCURLs[0])
+	}
+	if _, err := r.Get("hardhat"); err == nil {
+		t.Error("old built-in name should no longer resolve")
+	}
+	if got, _ := r.Get("31337"); got.Name != "devchain" {
+		t.Errorf("Get(31337) = %s, want devchain", got.Name)
+	}
+	if err := r.SaveCustom(path); err != nil {
+		t.Fatal(err)
 	}
 
-	_, err := r.AddCustom(opts)
-	if err == nil {
-		t.Fatal("AddCustom() with duplicate chain ID expected error, got nil")
+	// Reloading into a fresh registry must apply the override again.
+	r2 := NewRegistry()
+	if err := r2.LoadCustom(path); err != nil {
+		t.Fatalf("LoadCustom() with built-in override: %v", err)
+	}
+	if got, _ := r2.Get("devchain"); got == nil || got.RPCURLs[0] != "http://localhost:8546" {
+		t.Errorf("override not persisted: %+v", got)
 	}
 }
 

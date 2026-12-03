@@ -30,6 +30,7 @@ type appConfig struct {
 	walletDir        string
 	customChainsPath string
 	activeChainPath  string
+	devchainPath     string // JSON state of the running devchain
 }
 
 // defaultConfig returns the default appConfig using the user's home directory.
@@ -42,6 +43,7 @@ func defaultConfig() (appConfig, error) {
 		walletDir:        filepath.Join(home, ".peth", "wallets"),
 		customChainsPath: filepath.Join(home, ".peth", "chains.json"),
 		activeChainPath:  filepath.Join(home, ".peth", "active-chain"),
+		devchainPath:     filepath.Join(home, ".peth", "devchain.json"),
 	}, nil
 }
 
@@ -165,7 +167,7 @@ func run(args []string, stdout, stderr io.Writer, passthrough passthroughFunc, c
 
 	// --- Devchain ---
 	case "devchain":
-		return runDevchain(cmdArgs, stdout, makeRegistry, cfg.customChainsPath)
+		return runDevchain(cmdArgs, stdout, makeRegistry, cfg)
 
 	// --- Lifecycle ---
 	case "start":
@@ -747,78 +749,6 @@ func runWait(args []string, stdout io.Writer, makeRegistry func() *chain.Registr
 	}
 	fmt.Fprintf(stdout, "Event received in tx %s (block %d)\n", evt.TxHash, evt.BlockNumber)
 	return nil
-}
-
-// --- Devchain subcommands ---
-
-func runDevchain(args []string, stdout io.Writer, makeRegistry func() *chain.Registry, customChainsPath string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("usage: peth devchain <start|stop|snapshot|revert|fund>")
-	}
-
-	switch args[0] {
-	case "start":
-		startFs := flag.NewFlagSet("devchain start", flag.ContinueOnError)
-		tool := startFs.String("tool", "anvil", "Dev chain tool: anvil|hardhat")
-		port := startFs.Int("port", 8545, "RPC port")
-		chainID := startFs.Uint64("chain-id", 31337, "Chain ID")
-		if _, err := parseFlags(startFs, args[1:]); err != nil {
-			return err
-		}
-		dc := chain.NewDevChain(chain.DevChainOpts{
-			Tool:    *tool,
-			Port:    *port,
-			ChainID: *chainID,
-		})
-		if err := dc.Start(); err != nil {
-			return err
-		}
-		// Register in chain registry
-		reg := makeRegistry()
-		_, _ = reg.AddCustom(chain.CustomChainOpts{
-			Name:                 "devchain",
-			RPCURL:               dc.RPCURL(),
-			ChainID:              *chainID,
-			NativeCurrencySymbol: "ETH",
-		})
-		_ = reg.SaveCustom(customChainsPath)
-		fmt.Fprintf(stdout, "Dev chain started (%s) at %s\n", *tool, dc.RPCURL())
-		return nil
-
-	case "stop":
-		dc := chain.NewDevChain(chain.DevChainOpts{})
-		return dc.Stop()
-
-	case "snapshot":
-		dc := chain.NewDevChain(chain.DevChainOpts{})
-		id, err := dc.Snapshot()
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "Snapshot: %s\n", id)
-		return nil
-
-	case "revert":
-		if len(args) < 2 {
-			return fmt.Errorf("usage: peth devchain revert <snapshot-id>")
-		}
-		dc := chain.NewDevChain(chain.DevChainOpts{})
-		return dc.Revert(args[1])
-
-	case "fund":
-		if len(args) < 3 {
-			return fmt.Errorf("usage: peth devchain fund <address> <amount>")
-		}
-		dc := chain.NewDevChain(chain.DevChainOpts{})
-		if err := dc.FundAccount(args[1], args[2]); err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "Funded %s with %s ETH\n", args[1], args[2])
-		return nil
-
-	default:
-		return fmt.Errorf("unknown devchain command: %s", args[0])
-	}
 }
 
 // --- Lifecycle commands ---

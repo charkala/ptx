@@ -31,6 +31,7 @@ func testConfig(t *testing.T) appConfig {
 		walletDir:        filepath.Join(dir, "wallets"),
 		customChainsPath: filepath.Join(dir, "chains.json"),
 		activeChainPath:  filepath.Join(dir, "active-chain"),
+		devchainPath:     filepath.Join(dir, "devchain.json"),
 	}
 }
 

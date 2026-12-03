@@ -36,4 +36,7 @@ coverage.html
 
 # Notes
 NOTES.md
-QA-GUIDE.mddist/
+QA-GUIDE.md
+
+# Release artifacts
+dist/

@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "peth wallet",
+  "version": "1.0",
+  "description": "EIP-1193 provider controlled by the peth CLI.",
+  "permissions": ["storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    { "matches": ["<all_urls>"], "js": ["relay.js"], "run_at": "document_start" },
+    { "matches": ["<all_urls>"], "js": ["provider.js"], "run_at": "document_start", "world": "MAIN" }
+  ]
+}

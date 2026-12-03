@@ -46,21 +46,22 @@ func (e *ExecCommander) Wait(p *os.Process) error {
 type StartOpts struct {
 	Headless   bool
 	Port       int
-	Profile    string
 	BinPath    string
-	Extensions []string // paths to unpacked Chrome extension directories
+	Extensions []string // unpacked Chrome extension directories
 }
 
+// toArgs builds a "pinchtab server" command line. Pinchtab runs headless
+// unless told otherwise.
 func (o StartOpts) toArgs() []string {
-	var args []string
-	if o.Headless {
-		args = append(args, "--headless")
-	}
+	args := []string{"server"}
 	if o.Port != 0 {
 		args = append(args, "--port", strconv.Itoa(o.Port))
 	}
-	if o.Profile != "" {
-		args = append(args, "--profile", o.Profile)
+	if !o.Headless {
+		args = append(args, "--headed")
+	}
+	for _, e := range o.Extensions {
+		args = append(args, "-e", e)
 	}
 	return args
 }

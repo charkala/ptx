@@ -33,6 +33,7 @@ func testConfig(t *testing.T) appConfig {
 		customChainsPath: filepath.Join(dir, "chains.json"),
 		activeChainPath:  filepath.Join(dir, "active-chain"),
 		devchainPath:     filepath.Join(dir, "devchain.json"),
+		browser:          &fakePinchtab{}, // never touch a real browser
 	}
 }
 

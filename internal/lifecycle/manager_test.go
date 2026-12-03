@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -37,50 +38,21 @@ func (m *mockCommander) Wait(p *os.Process) error {
 	return m.waitErr
 }
 
-func TestStartOpts(t *testing.T) {
-	opts := StartOpts{
-		Headless: true,
-		Port:     9867,
-		Profile:  "default",
-		BinPath:  "/usr/local/bin/pinchtab",
+func TestStartOptsToArgs(t *testing.T) {
+	tests := []struct {
+		name string
+		opts StartOpts
+		want string
+	}{
+		{"headed with extension", StartOpts{Port: 9867, Extensions: []string{"/x/ext"}}, "server --port 9867 --headed -e /x/ext"},
+		{"headless", StartOpts{Headless: true}, "server"},
 	}
-
-	args := opts.toArgs()
-
-	wantContains := map[string]bool{
-		"--headless": false,
-		"--port":     false,
-		"9867":       false,
-		"--profile":  false,
-		"default":    false,
-	}
-
-	for _, a := range args {
-		if _, ok := wantContains[a]; ok {
-			wantContains[a] = true
-		}
-	}
-
-	for k, found := range wantContains {
-		if !found {
-			t.Errorf("expected arg %q in %v", k, args)
-		}
-	}
-}
-
-func TestStartOptsMinimal(t *testing.T) {
-	opts := StartOpts{
-		Port:    0,
-		BinPath: "pinchtab",
-	}
-	args := opts.toArgs()
-	for _, a := range args {
-		if a == "--headless" {
-			t.Error("headless flag should not be set when Headless is false")
-		}
-		if a == "--profile" {
-			t.Error("profile flag should not be set when Profile is empty")
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := strings.Join(tt.opts.toArgs(), " "); got != tt.want {
+				t.Errorf("args = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

@@ -2,11 +2,13 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -30,7 +32,9 @@ type appConfig struct {
 	walletDir        string
 	customChainsPath string
 	activeChainPath  string
-	devchainPath     string // JSON state of the running devchain
+	devchainPath     string          // JSON state of the running devchain
+	extensionDir     string          // unpacked browser extension written by 'peth start'
+	browser          client.Pinchtab // nil: connect to Pinchtab from flags and env
 }
 
 // defaultConfig returns the default appConfig using the user's home directory.
@@ -44,6 +48,7 @@ func defaultConfig() (appConfig, error) {
 		customChainsPath: filepath.Join(home, ".peth", "chains.json"),
 		activeChainPath:  filepath.Join(home, ".peth", "active-chain"),
 		devchainPath:     filepath.Join(home, ".peth", "devchain.json"),
+		extensionDir:     filepath.Join(home, ".peth", "extension"),
 	}, nil
 }
 
@@ -99,25 +104,11 @@ func run(args []string, stdout, stderr io.Writer, passthrough passthroughFunc, c
 		}
 	})
 
-	// Anything peth doesn't implement goes to pinchtab, so new pinchtab
-	// commands work without a peth release.
-	if !isPethCommand(cmd) {
-		if cmd == "ss" { // removed in pinchtab v0.15
-			cmd = "screenshot"
-		}
-		if cmd == "nav" && len(cmdArgs) > 0 {
-			if err := runNavWithPreload(cmdArgs, passthrough, cfg); err != nil {
-				// Non-fatal: fall through to normal nav if preload fails.
-				_ = err
-			} else {
-				return nil
-			}
-		}
-		return passthrough(cmd, cmdArgs)
-	}
-
 	// Lazy builders for shared dependencies.
 	makeClient := func() client.Pinchtab {
+		if cfg.browser != nil {
+			return cfg.browser
+		}
 		return client.FromEnv(fmt.Sprintf("http://%s:%d", *host, *port), *token)
 	}
 
@@ -129,6 +120,35 @@ func run(args []string, stdout, stderr io.Writer, passthrough passthroughFunc, c
 		reg := chain.NewRegistry()
 		_ = reg.LoadCustom(cfg.customChainsPath)
 		return reg
+	}
+
+	// syncBrowser shows the active wallet and chain to the page. Without an
+	// active wallet there is nothing to show.
+	syncBrowser := func() error {
+		st, err := browserState(cfg, makeRegistry())
+		if err != nil {
+			return nil
+		}
+		return dapp.SetState(makeClient(), st)
+	}
+
+	// Anything peth doesn't implement goes to pinchtab, so new pinchtab
+	// commands work without a peth release.
+	if !isPethCommand(cmd) {
+		if cmd == "ss" { // removed in pinchtab v0.15
+			cmd = "screenshot"
+		}
+		if err := passthrough(cmd, cmdArgs); err != nil {
+			return err
+		}
+		// The extension keeps the state across page loads, but a fresh
+		// browser has none until peth pushes it.
+		if cmd == "nav" {
+			if err := syncBrowser(); err != nil {
+				fmt.Fprintf(stderr, "peth: wallet not exposed to the page: %v\n", err)
+			}
+		}
+		return nil
 	}
 
 	switch cmd {
@@ -146,7 +166,7 @@ func run(args []string, stdout, stderr io.Writer, passthrough passthroughFunc, c
 
 	// --- Chain commands ---
 	case "chain":
-		return runChain(cmdArgs, stdout, makeRegistry, cfg.customChainsPath, cfg.activeChainPath)
+		return runChain(cmdArgs, stdout, makeRegistry, cfg.customChainsPath, cfg.activeChainPath, func() { _ = syncBrowser() })
 
 	// --- Transaction commands ---
 	case "tx":
@@ -162,7 +182,9 @@ func run(args []string, stdout, stderr io.Writer, passthrough passthroughFunc, c
 
 	// --- dApp commands ---
 	case "dapp":
-		return runDapp(cmdArgs, stdout, makeClient, makeKeystore)
+		return runDapp(cmdArgs, stdout, makeClient(), func() (dapp.State, error) { return browserState(cfg, makeRegistry()) }, func(b client.Pinchtab) (*dapp.Approver, error) {
+			return newApprover(b, makeKeystore, makeRegistry(), cfg.activeChainPath)
+		})
 
 	// --- Script runner ---
 	case "run":
@@ -178,7 +200,7 @@ func run(args []string, stdout, stderr io.Writer, passthrough passthroughFunc, c
 
 	// --- Lifecycle ---
 	case "start":
-		return runStart(cmdArgs)
+		return runStart(cmdArgs, stdout, cfg.extensionDir)
 
 	case "stop":
 		return runStop()
@@ -279,7 +301,19 @@ func activeChain(path string) string {
 	return name
 }
 
-func runChain(args []string, stdout io.Writer, makeRegistry func() *chain.Registry, customChainsPath string, activeChainPath string) error {
+// writeActiveChain makes c the default chain for later commands.
+func writeActiveChain(path string, c *chain.Chain) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return fmt.Errorf("persist active chain: %w", err)
+	}
+	if err := os.WriteFile(path, []byte(c.Name), 0600); err != nil {
+		return fmt.Errorf("persist active chain: %w", err)
+	}
+	return nil
+}
+
+// runChain handles chain commands. onSwitch runs after the active chain changes.
+func runChain(args []string, stdout io.Writer, makeRegistry func() *chain.Registry, customChainsPath string, activeChainPath string, onSwitch func()) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: peth chain <list|switch|add> [args...]")
 	}
@@ -306,13 +340,13 @@ func runChain(args []string, stdout io.Writer, makeRegistry func() *chain.Regist
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Dir(activeChainPath), 0700); err != nil {
-			return fmt.Errorf("persist active chain: %w", err)
-		}
-		if err := os.WriteFile(activeChainPath, []byte(c.Name), 0600); err != nil {
-			return fmt.Errorf("persist active chain: %w", err)
+		if err := writeActiveChain(activeChainPath, c); err != nil {
+			return err
 		}
 		fmt.Fprintf(stdout, "Switched to %s (chain ID: %d)\n", c.Name, c.ID)
+		if onSwitch != nil {
+			onSwitch() // best effort: tell an open dApp about the new chain
+		}
 		return nil
 
 	case "add":
@@ -597,50 +631,165 @@ func runAssert(args []string, stdout io.Writer, makeRegistry func() *chain.Regis
 
 // --- dApp subcommands ---
 
-func runDapp(args []string, stdout io.Writer, makeClient func() client.Pinchtab, makeKeystore func() (*wallet.Keystore, error)) error {
+// browserState is the wallet and chain the injected provider shows to pages.
+// It reads only the address, so no password is needed.
+func browserState(cfg appConfig, reg *chain.Registry) (dapp.State, error) {
+	ks, err := wallet.NewKeystore(cfg.walletDir)
+	if err != nil {
+		return dapp.State{}, err
+	}
+	addr, err := ks.ActiveAddress()
+	if err != nil {
+		return dapp.State{}, err
+	}
+	c, err := reg.Get(activeChain(cfg.activeChainPath))
+	if err != nil {
+		return dapp.State{}, err
+	}
+	st := dapp.State{Address: addr, ChainID: c.ID}
+	if len(c.RPCURLs) > 0 {
+		st.RPCURL = c.RPCURLs[0]
+	}
+	return st, nil
+}
+
+// newApprover unlocks the active wallet to answer provider requests. A chain
+// switch requested by the dApp becomes the active chain.
+func newApprover(b client.Pinchtab, makeKeystore func() (*wallet.Keystore, error), reg *chain.Registry, activeChainPath string) (*dapp.Approver, error) {
+	ks, err := makeKeystore()
+	if err != nil {
+		return nil, err
+	}
+	key, err := ks.Active()
+	if err != nil {
+		return nil, err
+	}
+	c, err := reg.Get(activeChain(activeChainPath))
+	if err != nil {
+		return nil, err
+	}
+	return &dapp.Approver{
+		Key: key.PrivateKey, Address: key.Address, Chain: c, Browser: b, Chains: reg,
+		OnSwitch: func(c *chain.Chain) error { return writeActiveChain(activeChainPath, c) },
+	}, nil
+}
+
+func runDapp(args []string, stdout io.Writer, b client.Pinchtab, state func() (dapp.State, error), approver func(client.Pinchtab) (*dapp.Approver, error)) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: peth dapp <connect>")
+		return fmt.Errorf("usage: peth dapp <connect|pending|approve>")
 	}
 
 	switch args[0] {
 	case "connect":
-		// Parse optional --ref flag.
 		fs := flag.NewFlagSet("dapp connect", flag.ContinueOnError)
-		buttonRef := fs.String("ref", "", "explicit connect button ref (e.g. --ref e151); skips auto-detection")
+		buttonRef := fs.String("ref", "", "connect button ref (e.g. e151); skips auto-detection")
+		timeout := fs.Duration("timeout", 15*time.Second, "how long to wait for the dApp to request accounts")
+		signWait := fs.Duration("sign-wait", 5*time.Second, "how long to wait for a sign-in (SIWE) request after connecting; 0 skips")
 		if _, err := parseFlags(fs, args[1:]); err != nil {
 			return err
 		}
-
-		ks, err := makeKeystore()
+		st, err := state()
 		if err != nil {
 			return err
 		}
-		activeKey, err := ks.Active()
+		if err := dapp.NewConnector(b, st).Connect(*buttonRef, *timeout); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Connected wallet %s to dApp\n", st.Address)
+		// Many dApps ask for a sign-in message right after connecting. Only
+		// personal_sign is answered here; anything else waits for 'dapp approve'.
+		if *signWait > 0 {
+			_, err = approveRequests(b, approver, *signWait, false, "personal_sign", stdout)
+		}
+		return err
+
+	case "pending":
+		reqs, err := dapp.Pending(b)
 		if err != nil {
 			return err
 		}
-		connector := dapp.NewConnector(makeClient(), activeKey.Address, activeKey.PrivateKey)
-		if err := connector.Connect(*buttonRef); err != nil {
-			return err
+		for _, r := range reqs {
+			fmt.Fprintf(stdout, "%d  %s  %s  %s\n", r.ID, r.Method, r.Origin, compactParams(r.Params))
 		}
-
-		// Poll for a pending personal_sign request.
-		// SDKs like Privy issue a SIWE challenge immediately after wallet connection.
-		// Poll for up to 10 seconds (20 × 500ms).
-		sig, err := connector.WaitAndSign(20, 500*time.Millisecond)
-		if err != nil {
-			return fmt.Errorf("sign challenge: %w", err)
-		}
-		if sig != "" {
-			fmt.Fprintf(stdout, "Signed SIWE challenge\n")
-		}
-
-		fmt.Fprintf(stdout, "Connected wallet %s to dApp\n", activeKey.Address)
 		return nil
+
+	case "approve":
+		fs := flag.NewFlagSet("dapp approve", flag.ContinueOnError)
+		timeout := fs.Duration("timeout", 30*time.Second, "how long to wait for a request")
+		reject := fs.Bool("reject", false, "reject the requests instead of approving them")
+		if _, err := parseFlags(fs, args[1:]); err != nil {
+			return err
+		}
+		n, err := approveRequests(b, approver, *timeout, *reject, "", stdout)
+		if err == nil && n == 0 {
+			err = fmt.Errorf("no wallet requests from the page within %s", *timeout)
+		}
+		return err
 
 	default:
 		return fmt.Errorf("unknown dapp command: %s", args[0])
 	}
+}
+
+// approveRequests waits up to timeout for wallet requests (only method, if
+// set), then answers every one waiting and returns how many it answered. The
+// wallet is unlocked only when there is something to sign.
+func approveRequests(b client.Pinchtab, newApprover func(client.Pinchtab) (*dapp.Approver, error), timeout time.Duration, reject bool, method string, stdout io.Writer) (int, error) {
+	var a *dapp.Approver
+	for deadline := time.Now().Add(timeout); ; time.Sleep(300 * time.Millisecond) {
+		reqs, err := dapp.Pending(b)
+		if err != nil {
+			return 0, err
+		}
+		n := 0
+		for _, r := range reqs {
+			if method != "" && r.Method != method {
+				continue
+			}
+			n++
+			desc := fmt.Sprintf("%s %s from %s", r.Method, compactParams(r.Params), r.Origin)
+			if reject {
+				fmt.Fprintf(stdout, "rejected %s\n", desc)
+				if err := dapp.Reject(b, r.ID, &dapp.RPCError{Code: 4001, Message: "rejected by peth"}); err != nil {
+					return n, err
+				}
+				continue
+			}
+			if a == nil {
+				if a, err = newApprover(b); err != nil {
+					return n, err
+				}
+			}
+			res, err := a.Handle(r)
+			if err != nil {
+				var rpcErr *dapp.RPCError
+				if !errors.As(err, &rpcErr) {
+					rpcErr = &dapp.RPCError{Code: -32603, Message: err.Error()}
+				}
+				fmt.Fprintf(stdout, "failed %s: %v\n", desc, err)
+				if err := dapp.Reject(b, r.ID, rpcErr); err != nil {
+					return n, err
+				}
+				continue
+			}
+			if res == nil {
+				fmt.Fprintf(stdout, "approved %s\n", desc)
+			} else {
+				fmt.Fprintf(stdout, "approved %s -> %v\n", desc, res)
+			}
+			if err := dapp.Resolve(b, r.ID, res); err != nil {
+				return n, err
+			}
+		}
+		if n > 0 || !time.Now().Before(deadline) {
+			return n, nil
+		}
+	}
+}
+
+func compactParams(params []json.RawMessage) string {
+	out, _ := json.Marshal(params)
+	return string(out)
 }
 
 // --- Script runner ---
@@ -742,14 +891,23 @@ func pethPIDFile() string {
 	return filepath.Join(dir, "peth", "pinchtab.pid")
 }
 
-func runStart(args []string) error {
+// runStart launches "pinchtab server" with the peth extension loaded.
+func runStart(args []string, stdout io.Writer, extensionDir string) error {
 	startFs := flag.NewFlagSet("start", flag.ContinueOnError)
 	headless := startFs.Bool("headless", false, "Run headless")
 	port := startFs.Int("port", 9867, "Pinchtab port")
-	profile := startFs.String("profile", "", "Chrome profile path")
 	if _, err := parseFlags(startFs, args); err != nil {
 		return err
 	}
+	if err := dapp.WriteExtension(extensionDir); err != nil {
+		return fmt.Errorf("write extension: %w", err)
+	}
+	// peth answers wallet requests through Pinchtab's evaluate endpoint,
+	// which is off by default.
+	if out, err := exec.Command("pinchtab", "config", "set", "security.allowEvaluate", "true").CombinedOutput(); err != nil {
+		return fmt.Errorf("enable pinchtab evaluate: %v: %s", err, out)
+	}
+	fmt.Fprintln(stdout, "Enabled security.allowEvaluate in the Pinchtab config (peth signs dApp requests through it)")
 	pidFile := pethPIDFile()
 	if err := os.MkdirAll(filepath.Dir(pidFile), 0755); err != nil {
 		return fmt.Errorf("failed to create PID directory: %w", err)
@@ -757,10 +915,10 @@ func runStart(args []string) error {
 	mgr := lifecycle.NewManager(&lifecycle.ExecCommander{})
 	mgr.PIDFile = pidFile
 	return mgr.Start(lifecycle.StartOpts{
-		Headless: *headless,
-		Port:     *port,
-		Profile:  *profile,
-		BinPath:  "pinchtab",
+		Headless:   *headless,
+		Port:       *port,
+		BinPath:    "pinchtab",
+		Extensions: []string{extensionDir},
 	})
 }
 
@@ -815,12 +973,14 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  chain add [flags]      Add custom chain")
 	fmt.Fprintln(w, "  tx send [flags]        Send transaction")
 	fmt.Fprintln(w, "  token approve [flags]  Approve ERC-20 spending")
-	fmt.Fprintln(w, "  dapp connect           Connect wallet to dApp")
+	fmt.Fprintln(w, "  dapp connect [--ref]   Click the dApp's connect button and pick peth")
+	fmt.Fprintln(w, "  dapp pending           List wallet requests waiting in the page")
+	fmt.Fprintln(w, "  dapp approve [--reject] Sign or send what the page asked for")
 	fmt.Fprintln(w, "  run <script.yaml>      Run workflow script")
 	fmt.Fprintln(w, "  wait [flags]           Wait for contract event")
 	fmt.Fprintln(w, "  assert [type] [flags]  Assert on-chain state")
 	fmt.Fprintln(w, "  devchain [cmd]         Manage local dev chain")
-	fmt.Fprintln(w, "  start [flags]          Start Pinchtab")
+	fmt.Fprintln(w, "  start [--headless]     Start Pinchtab with the peth wallet extension")
 	fmt.Fprintln(w, "  stop                   Stop Pinchtab")
 	fmt.Fprintln(w, "  update                 Update peth to the latest version")
 	fmt.Fprintln(w, "")

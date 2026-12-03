@@ -16,9 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charkala/peth/internal/ethcrypto"
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
-	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
-	"golang.org/x/crypto/sha3"
 )
 
 // Sentinel errors for wallet operations.
@@ -257,10 +256,11 @@ func (ks *Keystore) ActiveAddress() (string, error) {
 // v is 27 or 28 per Ethereum convention.
 func PersonalSign(privKeyBytes []byte, message string) (string, error) {
 	hash := PersonalSignHash([]byte(message))
-	sig, err := signHash(privKeyBytes, hash)
+	sig, err := ethcrypto.Sign(hash, privKeyBytes)
 	if err != nil {
 		return "", err
 	}
+	sig[64] += 27
 	return "0x" + hex.EncodeToString(sig), nil
 }
 
@@ -268,44 +268,7 @@ func PersonalSign(privKeyBytes []byte, message string) (string, error) {
 // keccak256("\x19Ethereum Signed Message:\n" + len(message) + message)
 func PersonalSignHash(message []byte) []byte {
 	prefix := fmt.Sprintf("\x19Ethereum Signed Message:\n%d", len(message))
-	h := sha3.NewLegacyKeccak256()
-	h.Write([]byte(prefix))
-	h.Write(message)
-	return h.Sum(nil)
-}
-
-// signHash produces a recoverable secp256k1 ECDSA signature (65 bytes).
-// Uses ecdsa.SignCompact which returns [recovery_flag (1)] [r (32)] [s (32)].
-// We convert to Ethereum format: [r (32)] [s (32)] [v (1)] where v = 27 + recovery_flag.
-func signHash(privKeyBytes []byte, hash []byte) ([]byte, error) {
-	if len(hash) != 32 {
-		return nil, fmt.Errorf("hash must be 32 bytes, got %d", len(hash))
-	}
-
-	privKey := secp256k1.PrivKeyFromBytes(privKeyBytes)
-
-	// SignCompact returns: [flag (1 byte)] [r (32 bytes)] [s (32 bytes)]
-	// flag = 27 + recovery_id (+ 4 if compressed pubkey)
-	compact := ecdsa.SignCompact(privKey, hash, false) // false = uncompressed pubkey
-	if len(compact) != 65 {
-		return nil, fmt.Errorf("unexpected compact signature length: %d", len(compact))
-	}
-
-	// Convert decred compact format to Ethereum format
-	// decred: [flag][r][s] where flag = 27 + recid (uncompressed)
-	// ethereum: [r][s][v] where v = 27 + recid
-	flag := compact[0]
-	r := compact[1:33]
-	s := compact[33:65]
-
-	// v in Ethereum format: flag is already 27+recid for uncompressed
-	v := flag
-
-	out := make([]byte, 65)
-	copy(out[0:32], r)
-	copy(out[32:64], s)
-	out[64] = v
-	return out, nil
+	return ethcrypto.Keccak256([]byte(prefix), message)
 }
 
 // --- internal helpers ---
@@ -471,19 +434,6 @@ func (ks *Keystore) importHex(name string, input string) (*Key, error) {
 		return nil, fmt.Errorf("private key must be 32 bytes, got %d", len(privBytes))
 	}
 	return ks.saveKey(name, privBytes)
-}
-
-// deriveAddress computes the EIP-55 checksummed Ethereum address for
-// secp256k1 private key bytes: keccak256(uncompressed_pubkey[1:])[12:].
-func deriveAddress(privBytes []byte) (string, error) {
-	privKey := secp256k1.PrivKeyFromBytes(privBytes)
-	pubBytes := privKey.PubKey().SerializeUncompressed()
-
-	h := sha3.NewLegacyKeccak256()
-	h.Write(pubBytes[1:])
-	hash := h.Sum(nil)
-
-	return checksumAddress(hex.EncodeToString(hash[12:]))
 }
 
 // isHexKey returns true if the input looks like a hex-encoded private key.

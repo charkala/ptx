@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/sha3"
+	"github.com/charkala/peth/internal/ethcrypto"
 )
 
 // EventFilter describes which on-chain events to listen for.
@@ -119,9 +119,7 @@ func (l *Listener) WaitForEvent(filter EventFilter, timeout time.Duration) (*Eve
 
 // EventSignatureHash computes topic0 (keccak256) from an event signature.
 func EventSignatureHash(sig string) string {
-	h := sha3.NewLegacyKeccak256()
-	h.Write([]byte(sig))
-	return "0x" + hex.EncodeToString(h.Sum(nil))
+	return "0x" + hex.EncodeToString(ethcrypto.Keccak256([]byte(sig)))
 }
 
 func hexBlock(n uint64) string { return "0x" + strconv.FormatUint(n, 16) }

@@ -190,3 +190,23 @@ func bytesEqual(a, b []byte) bool {
 	}
 	return true
 }
+
+func TestFunctionSelectorKeccak(t *testing.T) {
+	// Selectors from `cast sig "<signature>"`.
+	tests := []struct {
+		sig  string
+		want string
+	}{
+		{"transfer(address,uint256)", "a9059cbb"},
+		{"approve(address,uint256)", "095ea7b3"},
+		{"allowance(address,address)", "dd62ed3e"},
+		{"balanceOf(address)", "70a08231"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.sig, func(t *testing.T) {
+			if got := hex.EncodeToString(functionSelector(tt.sig)); got != tt.want {
+				t.Errorf("selector = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}

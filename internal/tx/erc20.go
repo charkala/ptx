@@ -1,11 +1,12 @@
 package tx
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"math/big"
 	"strings"
+
+	"github.com/charkala/peth/internal/ethcrypto"
 )
 
 // ERC20 provides methods to encode ERC-20 token ABI call data.
@@ -100,11 +101,9 @@ func (e *ERC20) TransferData(to string, amount string) ([]byte, error) {
 	return data, nil
 }
 
-// functionSelector computes the first 4 bytes of the hash of a function signature.
-// TODO: Replace SHA-256 with Keccak-256 for EVM-compatible selectors.
+// functionSelector returns the first 4 bytes of keccak256(signature).
 func functionSelector(sig string) []byte {
-	hash := sha256.Sum256([]byte(sig))
-	return hash[:4]
+	return ethcrypto.Keccak256([]byte(sig))[:4]
 }
 
 // abiEncodeAddress encodes an Ethereum address as a 32-byte left-padded value.

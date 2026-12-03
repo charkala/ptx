@@ -3,16 +3,11 @@ package tx
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"strings"
 )
@@ -158,57 +153,6 @@ func (b *Builder) Build() (*Transaction, error) {
 		MaxFeePerGas:         b.maxFeePerGas,
 		MaxPriorityFeePerGas: b.maxPriorityFeePerGas,
 		ChainID:              b.chainID,
-	}, nil
-}
-
-// Signer signs transactions with a private key.
-type Signer interface {
-	Sign(tx *Transaction, privateKey []byte) (*SignedTransaction, error)
-}
-
-// LocalSigner signs transactions locally using ECDSA.
-type LocalSigner struct{}
-
-// NewLocalSigner creates a new LocalSigner.
-func NewLocalSigner() *LocalSigner {
-	return &LocalSigner{}
-}
-
-// Sign creates a deterministic hash of the transaction fields and signs with ECDSA.
-// TODO: Replace P-256 with secp256k1 and use RLP encoding when go-ethereum is available.
-func (s *LocalSigner) Sign(tx *Transaction, privateKey []byte) (*SignedTransaction, error) {
-	// Create deterministic hash of transaction fields.
-	txData := fmt.Sprintf("%s|%s|%s|%x|%d|%d|%s|%d",
-		tx.From, tx.To, tx.Value, tx.Data, tx.Nonce, tx.GasLimit, tx.GasPrice, tx.ChainID)
-	txHash := sha256.Sum256([]byte(txData))
-
-	// Reconstruct ECDSA private key from raw bytes.
-	// TODO: Replace P-256 with secp256k1 when go-ethereum is available.
-	curve := elliptic.P256()
-	privKey := new(ecdsa.PrivateKey)
-	privKey.PublicKey.Curve = curve
-	privKey.D = new(big.Int).SetBytes(privateKey)
-	privKey.PublicKey.X, privKey.PublicKey.Y = curve.ScalarBaseMult(privateKey)
-
-	r, sigS, err := ecdsa.Sign(rand.Reader, privKey, txHash[:])
-	if err != nil {
-		return nil, fmt.Errorf("sign transaction: %w", err)
-	}
-
-	// Encode signature as raw bytes (r || s).
-	sig := append(r.Bytes(), sigS.Bytes()...)
-
-	// Build raw tx: hash + signature (placeholder format).
-	// TODO: Use proper RLP encoding when go-ethereum is available.
-	rawTx := append(txHash[:], sig...)
-
-	return &SignedTransaction{
-		RawTx: rawTx,
-		Hash:  "0x" + hex.EncodeToString(txHash[:]),
-		From:  tx.From,
-		To:    tx.To,
-		Value: tx.Value,
-		Nonce: tx.Nonce,
 	}, nil
 }
 

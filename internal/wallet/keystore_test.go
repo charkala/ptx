@@ -360,12 +360,22 @@ func TestKeystoreEncryption(t *testing.T) {
 		t.Error("plaintext private key found in wallet file")
 	}
 
-	// File should be valid JSON with expected fields
+	// File should be Web3 Secret Storage v3 JSON plus peth metadata.
 	var stored struct {
-		Name         string `json:"name"`
-		Address      string `json:"address"`
-		EncryptedKey string `json:"encrypted_key"`
-		CreatedAt    string `json:"created_at"`
+		Name      string `json:"name"`
+		Address   string `json:"address"`
+		CreatedAt string `json:"created_at"`
+		ID        string `json:"id"`
+		Version   int    `json:"version"`
+		Crypto    struct {
+			Cipher    string `json:"cipher"`
+			KDF       string `json:"kdf"`
+			KDFParams struct {
+				N, R, P, DKLen int
+			} `json:"kdfparams"`
+			MAC string `json:"mac"`
+		} `json:"crypto"`
+		EncryptedKey *string `json:"encrypted_key"`
 	}
 	if err := json.Unmarshal(data, &stored); err != nil {
 		t.Fatalf("wallet file is not valid JSON: %v", err)
@@ -373,11 +383,31 @@ func TestKeystoreEncryption(t *testing.T) {
 	if stored.Name != "encrypted-test" {
 		t.Errorf("stored name = %q, want %q", stored.Name, "encrypted-test")
 	}
-	if stored.EncryptedKey == "" {
-		t.Error("encrypted_key is empty")
+	if stored.Version != 3 || stored.ID == "" {
+		t.Errorf("version/id = %d/%q, want 3/non-empty", stored.Version, stored.ID)
 	}
-	if stored.Address == "" {
-		t.Error("address is empty")
+	if stored.Address != "f39fd6e51aad88f6f4ce6ab8827279cfffb92266" {
+		t.Errorf("address = %q, want lowercase hex without 0x (geth format)", stored.Address)
+	}
+	c := stored.Crypto
+	if c.Cipher != "aes-128-ctr" || c.KDF != "scrypt" || c.MAC == "" || c.KDFParams.DKLen != 32 {
+		t.Errorf("unexpected crypto section: %+v", c)
+	}
+	if c.KDFParams.N != scryptN || c.KDFParams.R != 8 || c.KDFParams.P != 1 {
+		t.Errorf("scrypt params = %+v, want n=%d r=8 p=1", c.KDFParams, scryptN)
+	}
+	if stored.EncryptedKey != nil {
+		t.Error("legacy encrypted_key field written")
+	}
+	if standardScryptN != 262144 {
+		t.Errorf("standardScryptN = %d, want 262144", standardScryptN)
+	}
+	info, err := os.Stat(filepath.Join(dir, "encrypted-test.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Errorf("file mode = %v, want 0600", info.Mode().Perm())
 	}
 }
 

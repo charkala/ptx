@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -66,44 +65,67 @@ func (s *RPCSimulator) Simulate(rpcURL string, tx *Transaction) (*SimulationResu
 
 	returnData, _ := hex.DecodeString(strings.TrimPrefix(resultHex, "0x"))
 
+	// eth_call doesn't report gas, so ask eth_estimateGas. If estimation fails
+	// even though the call succeeded, the transaction would fail on-chain.
+	gas, rpcErr, err := s.estimateGas(rpcURL, tx)
+	if err != nil {
+		return nil, err
+	}
+	if rpcErr != nil {
+		return &SimulationResult{
+			Success:      false,
+			ReturnData:   returnData,
+			RevertReason: extractRevertReason(rpcErr.Message),
+		}, nil
+	}
+
 	return &SimulationResult{
 		Success:    true,
+		GasUsed:    gas,
 		ReturnData: returnData,
 	}, nil
 }
 
 // EstimateGas calls eth_estimateGas and returns the gas estimate.
 func (s *RPCSimulator) EstimateGas(rpcURL string, tx *Transaction) (uint64, error) {
-	callObj := buildCallObject(tx)
+	gas, rpcErr, err := s.estimateGas(rpcURL, tx)
+	if err != nil {
+		return 0, err
+	}
+	if rpcErr != nil {
+		return 0, fmt.Errorf("eth_estimateGas: %s", rpcErr.Message)
+	}
+	return gas, nil
+}
 
+// estimateGas separates node-reported errors (rpcErr, e.g. a revert) from
+// transport and parse failures (err).
+func (s *RPCSimulator) estimateGas(rpcURL string, tx *Transaction) (uint64, *rpcError, error) {
 	req := rpcRequest{
 		JSONRPC: "2.0",
 		Method:  "eth_estimateGas",
-		Params:  []interface{}{callObj},
+		Params:  []interface{}{buildCallObject(tx)},
 		ID:      1,
 	}
 
 	resp, err := s.doRPC(rpcURL, req)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-
 	if resp.Error != nil {
-		return 0, fmt.Errorf("eth_estimateGas: %s", resp.Error.Message)
+		return 0, resp.Error, nil
 	}
 
 	var gasHex string
 	if err := json.Unmarshal(resp.Result, &gasHex); err != nil {
-		return 0, fmt.Errorf("parse gas estimate: %w", err)
+		return 0, nil, fmt.Errorf("parse gas estimate: %w", err)
 	}
 
-	gasHex = strings.TrimPrefix(gasHex, "0x")
-	gas, err := strconv.ParseUint(gasHex, 16, 64)
+	gas, err := strconv.ParseUint(strings.TrimPrefix(gasHex, "0x"), 16, 64)
 	if err != nil {
-		return 0, fmt.Errorf("parse gas hex: %w", err)
+		return 0, nil, fmt.Errorf("parse gas hex: %w", err)
 	}
-
-	return gas, nil
+	return gas, nil, nil
 }
 
 // doRPC sends a JSON-RPC request and returns the parsed response.
@@ -147,8 +169,8 @@ func buildCallObject(tx *Transaction) callObject {
 		From: tx.From,
 		To:   tx.To,
 	}
-	if tx.Value != "" && tx.Value != "0" {
-		obj.Value = "0x" + fmt.Sprintf("%x", mustParseBigInt(tx.Value))
+	if v, err := parseQuantity(tx.Value); err == nil && v.Sign() > 0 {
+		obj.Value = "0x" + v.Text(16)
 	}
 	if len(tx.Data) > 0 {
 		obj.Data = "0x" + hex.EncodeToString(tx.Data)
@@ -157,13 +179,6 @@ func buildCallObject(tx *Transaction) callObject {
 		obj.Gas = "0x" + strconv.FormatUint(tx.GasLimit, 16)
 	}
 	return obj
-}
-
-// mustParseBigInt parses a decimal string to *big.Int, returning 0 on failure.
-func mustParseBigInt(s string) *big.Int {
-	n := new(big.Int)
-	n.SetString(s, 10)
-	return n
 }
 
 // extractRevertReason attempts to extract a human-readable revert reason.

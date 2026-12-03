@@ -46,6 +46,9 @@ type SignedTransaction struct {
 type SendResult struct {
 	Hash   string
 	Status string
+	// Tx is the transaction as signed, with nonce, gas, and fees filled in.
+	// Set by SendTx; nil from RPCSender.SendRaw.
+	Tx *Transaction
 }
 
 // Builder constructs Transaction structs using a chainable API.

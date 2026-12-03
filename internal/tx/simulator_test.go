@@ -12,14 +12,19 @@ func TestSimulateSuccess(t *testing.T) {
 		var req rpcRequest
 		json.NewDecoder(r.Body).Decode(&req)
 
-		if req.Method != "eth_call" {
-			t.Errorf("method = %q, want eth_call", req.Method)
+		result := "0x0000000000000000000000000000000000000000000000000000000000000001"
+		switch req.Method {
+		case "eth_call":
+		case "eth_estimateGas":
+			result = "0x5208"
+		default:
+			t.Errorf("unexpected method %q", req.Method)
 		}
 
 		resp := map[string]interface{}{
 			"jsonrpc": "2.0",
 			"id":      1,
-			"result":  "0x0000000000000000000000000000000000000000000000000000000000000001",
+			"result":  result,
 		}
 		json.NewEncoder(w).Encode(resp)
 	}))
@@ -42,6 +47,9 @@ func TestSimulateSuccess(t *testing.T) {
 	}
 	if len(result.ReturnData) != 32 {
 		t.Errorf("ReturnData length = %d, want 32", len(result.ReturnData))
+	}
+	if result.GasUsed != 21000 {
+		t.Errorf("GasUsed = %d, want 21000", result.GasUsed)
 	}
 }
 
@@ -142,7 +150,11 @@ func TestEstimateGasError(t *testing.T) {
 func TestSimulateCallObject(t *testing.T) {
 	var capturedBody map[string]interface{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewDecoder(r.Body).Decode(&capturedBody)
+		var body map[string]interface{}
+		json.NewDecoder(r.Body).Decode(&body)
+		if body["method"] == "eth_call" {
+			capturedBody = body
+		}
 		resp := map[string]interface{}{
 			"jsonrpc": "2.0",
 			"id":      1,

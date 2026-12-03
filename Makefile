@@ -1,4 +1,4 @@
-.PHONY: test test-v test-race test-cover test-run cover-html cover-func cover-check build clean
+.PHONY: test test-v test-race test-cover test-run cover-html cover-func cover-check build dist clean
 
 # Run all tests
 test:
@@ -46,6 +46,16 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 build:
 	go build -ldflags="-s -w -X main.version=$(VERSION)" -o bin/peth ./cmd/peth
 
+# Cross-compile release binaries and checksums.txt into dist/.
+# Upload every file in dist/ to the GitHub release; peth update needs checksums.txt.
+PLATFORMS := darwin/amd64 darwin/arm64 linux/amd64 linux/arm64
+dist:
+	rm -rf dist/ && mkdir dist
+	for p in $(PLATFORMS); do \
+		CGO_ENABLED=0 GOOS=$${p%/*} GOARCH=$${p#*/} go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o dist/peth-$${p%/*}-$${p#*/} ./cmd/peth || exit 1; \
+	done
+	cd dist && shasum -a 256 peth-* > checksums.txt
+
 # Clean build artifacts and coverage files
 clean:
-	rm -rf bin/ coverage.out coverage.html
+	rm -rf bin/ dist/ coverage.out coverage.html

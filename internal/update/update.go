@@ -2,6 +2,8 @@
 package update
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 const repo = "charkala/peth"
@@ -79,6 +82,13 @@ func (u *Updater) Run() error {
 	if err != nil {
 		return fmt.Errorf("failed to download update: %w", err)
 	}
+	sums, err := u.Downloader.Download(DownloadURL("checksums.txt"))
+	if err != nil {
+		return fmt.Errorf("failed to download checksums.txt: %w", err)
+	}
+	if err := verifyChecksum(sums, asset, data); err != nil {
+		return err
+	}
 
 	// Write to a temp file in the same directory for atomic rename.
 	dir := filepath.Dir(u.BinPath)
@@ -106,6 +116,21 @@ func (u *Updater) Run() error {
 	}
 
 	return nil
+}
+
+// verifyChecksum checks data against the sha256sum-format line for asset.
+func verifyChecksum(sums []byte, asset string, data []byte) error {
+	for _, line := range strings.Split(string(sums), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && strings.TrimPrefix(f[1], "*") == asset {
+			got := sha256.Sum256(data)
+			if hex.EncodeToString(got[:]) != strings.ToLower(f[0]) {
+				return fmt.Errorf("checksum mismatch for %s: refusing to install", asset)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("%s not listed in checksums.txt: refusing to install", asset)
 }
 
 // HintSudo wraps a permission error with a suggestion to use sudo.

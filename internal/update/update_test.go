@@ -1,22 +1,40 @@
 package update
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 )
 
-// mockDownloader records calls and returns canned responses.
+// mockDownloader serves canned files by URL suffix and records requests.
 type mockDownloader struct {
-	data    []byte
-	err     error
-	calledURL string
+	files map[string][]byte // asset name -> body
+	err   error
+	urls  []string
 }
 
 func (m *mockDownloader) Download(url string) ([]byte, error) {
-	m.calledURL = url
-	return m.data, m.err
+	m.urls = append(m.urls, url)
+	if m.err != nil {
+		return nil, m.err
+	}
+	name := url[strings.LastIndex(url, "/")+1:]
+	data, ok := m.files[name]
+	if !ok {
+		return nil, fmt.Errorf("download failed: HTTP 404")
+	}
+	return data, nil
+}
+
+// release returns files for a release holding one binary and its checksum.
+func release(asset string, bin []byte) map[string][]byte {
+	sum := sha256.Sum256(bin)
+	return map[string][]byte{
+		asset:           bin,
+		"checksums.txt": []byte(fmt.Sprintf("%x  peth-linux-amd64-other\n%x  %s\n", sum, sum, asset)),
+	}
 }
 
 func TestAssetName(t *testing.T) {
@@ -49,7 +67,7 @@ func TestDownloadURL(t *testing.T) {
 
 func TestUpdaterSuccess(t *testing.T) {
 	binContent := []byte("#!/bin/sh\necho updated")
-	dl := &mockDownloader{data: binContent}
+	dl := &mockDownloader{files: release("peth-darwin-arm64", binContent)}
 
 	target := t.TempDir() + "/peth"
 	// Write an "old" binary.
@@ -78,8 +96,8 @@ func TestUpdaterSuccess(t *testing.T) {
 	}
 
 	wantURL := "https://github.com/charkala/peth/releases/latest/download/peth-darwin-arm64"
-	if dl.calledURL != wantURL {
-		t.Errorf("downloaded from %q, want %q", dl.calledURL, wantURL)
+	if dl.urls[0] != wantURL {
+		t.Errorf("downloaded from %q, want %q", dl.urls[0], wantURL)
 	}
 }
 
@@ -102,7 +120,7 @@ func TestUpdaterDownloadFails(t *testing.T) {
 func TestUpdaterReplacesAtomically(t *testing.T) {
 	// Verifies the old binary remains if download succeeds but is then replaced.
 	binContent := []byte("new-binary")
-	dl := &mockDownloader{data: binContent}
+	dl := &mockDownloader{files: release("peth-darwin-arm64", binContent)}
 
 	target := t.TempDir() + "/peth"
 	os.WriteFile(target, []byte("old-binary"), 0755)
@@ -146,5 +164,29 @@ func TestHintSudoOtherError(t *testing.T) {
 func TestHintSudoNil(t *testing.T) {
 	if HintSudo(nil) != nil {
 		t.Error("expected nil for nil input")
+	}
+}
+
+func TestUpdaterRejectsBadChecksum(t *testing.T) {
+	tests := map[string]map[string][]byte{
+		"mismatch": {
+			"peth-darwin-arm64": []byte("tampered"),
+			"checksums.txt":     release("peth-darwin-arm64", []byte("real"))["checksums.txt"],
+		},
+		"no checksums file": {"peth-darwin-arm64": []byte("real")},
+		"asset not listed":  {"peth-darwin-arm64": []byte("real"), "checksums.txt": []byte("abcd  peth-linux-amd64\n")},
+	}
+	for name, files := range tests {
+		t.Run(name, func(t *testing.T) {
+			target := t.TempDir() + "/peth"
+			os.WriteFile(target, []byte("old"), 0755)
+			u := &Updater{Downloader: &mockDownloader{files: files}, BinPath: target, GOOS: "darwin", GOARCH: "arm64"}
+			if err := u.Run(); err == nil {
+				t.Fatal("expected checksum error")
+			}
+			if got, _ := os.ReadFile(target); string(got) != "old" {
+				t.Errorf("binary replaced despite bad checksum: %q", got)
+			}
+		})
 	}
 }

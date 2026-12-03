@@ -312,7 +312,7 @@ func runChain(args []string, stdout io.Writer, makeRegistry func() *chain.Regist
 		rpc := addFs.String("rpc", "", "RPC URL")
 		chainID := addFs.Uint64("chain-id", 0, "Chain ID")
 		symbol := addFs.String("symbol", "ETH", "Native currency symbol")
-		if err := addFs.Parse(args[1:]); err != nil {
+		if _, err := parseFlags(addFs, args[1:]); err != nil {
 			return err
 		}
 		if *name == "" || *rpc == "" || *chainID == 0 {
@@ -353,7 +353,7 @@ func runTx(args []string, stdout io.Writer, makeKeystore func() (*wallet.Keystor
 		chainName := sendFs.String("chain", activeChain(activeChainPath), "Chain name or ID")
 		gasStrategy := sendFs.String("gas-strategy", "normal", "Gas strategy: fast|normal|slow")
 		dryRun := sendFs.Bool("dry-run", false, "Simulate without sending")
-		if err := sendFs.Parse(args[1:]); err != nil {
+		if _, err := parseFlags(sendFs, args[1:]); err != nil {
 			return err
 		}
 		if *to == "" {
@@ -452,7 +452,7 @@ func runToken(args []string, stdout io.Writer, makeKeystore func() (*wallet.Keys
 		spender := approveFs.String("spender", "", "Spender address")
 		amount := approveFs.String("amount", "", "Amount to approve")
 		chainName := approveFs.String("chain", activeChain(activeChainPath), "Chain name or ID")
-		if err := approveFs.Parse(args[1:]); err != nil {
+		if _, err := parseFlags(approveFs, args[1:]); err != nil {
 			return err
 		}
 		if *tokenAddr == "" || *spender == "" || *amount == "" {
@@ -526,10 +526,11 @@ func runAssert(args []string, stdout io.Writer, makeRegistry func() *chain.Regis
 		assertFs := flag.NewFlagSet("assert balance", flag.ContinueOnError)
 		gte := assertFs.String("gte", "", "Minimum balance in ETH")
 		chainName := assertFs.String("chain", activeChain(activeChainPath), "Chain name or ID")
-		if err := assertFs.Parse(args[1:]); err != nil {
+		pos, err := parseFlags(assertFs, args[1:])
+		if err != nil {
 			return err
 		}
-		addr := assertFs.Arg(0)
+		addr := firstArg(pos)
 		if addr == "" || *gte == "" {
 			return fmt.Errorf("usage: peth assert balance <address> --gte <amount>")
 		}
@@ -554,10 +555,11 @@ func runAssert(args []string, stdout io.Writer, makeRegistry func() *chain.Regis
 		assertFs := flag.NewFlagSet("assert tx", flag.ContinueOnError)
 		status := assertFs.String("status", "success", "Expected status")
 		chainName := assertFs.String("chain", activeChain(activeChainPath), "Chain name or ID")
-		if err := assertFs.Parse(args[1:]); err != nil {
+		pos, err := parseFlags(assertFs, args[1:])
+		if err != nil {
 			return err
 		}
-		txHash := assertFs.Arg(0)
+		txHash := firstArg(pos)
 		if txHash == "" {
 			return fmt.Errorf("usage: peth assert tx <hash> --status <success|failure>")
 		}
@@ -582,7 +584,7 @@ func runAssert(args []string, stdout io.Writer, makeRegistry func() *chain.Regis
 		assertFs := flag.NewFlagSet("assert chain", flag.ContinueOnError)
 		id := assertFs.Uint64("id", 0, "Expected chain ID")
 		chainName := assertFs.String("chain", activeChain(activeChainPath), "Chain to check")
-		if err := assertFs.Parse(args[1:]); err != nil {
+		if _, err := parseFlags(assertFs, args[1:]); err != nil {
 			return err
 		}
 		if *id == 0 {
@@ -622,7 +624,7 @@ func runDapp(args []string, stdout io.Writer, makeClient func() client.Pinchtab,
 		// Parse optional --ref flag.
 		fs := flag.NewFlagSet("dapp connect", flag.ContinueOnError)
 		buttonRef := fs.String("ref", "", "explicit connect button ref (e.g. --ref e151); skips auto-detection")
-		if err := fs.Parse(args[1:]); err != nil {
+		if _, err := parseFlags(fs, args[1:]); err != nil {
 			return err
 		}
 
@@ -718,7 +720,7 @@ func runWait(args []string, stdout io.Writer, makeRegistry func() *chain.Registr
 	contract := waitFs.String("contract", "", "Contract address")
 	timeout := waitFs.Duration("timeout", 30*time.Second, "Timeout duration")
 	chainName := waitFs.String("chain", activeChain(activeChainPath), "Chain name or ID")
-	if err := waitFs.Parse(args); err != nil {
+	if _, err := parseFlags(waitFs, args); err != nil {
 		return err
 	}
 	if *eventName == "" || *contract == "" {
@@ -760,7 +762,7 @@ func runDevchain(args []string, stdout io.Writer, makeRegistry func() *chain.Reg
 		tool := startFs.String("tool", "anvil", "Dev chain tool: anvil|hardhat")
 		port := startFs.Int("port", 8545, "RPC port")
 		chainID := startFs.Uint64("chain-id", 31337, "Chain ID")
-		if err := startFs.Parse(args[1:]); err != nil {
+		if _, err := parseFlags(startFs, args[1:]); err != nil {
 			return err
 		}
 		dc := chain.NewDevChain(chain.DevChainOpts{
@@ -834,7 +836,7 @@ func runStart(args []string) error {
 	headless := startFs.Bool("headless", false, "Run headless")
 	port := startFs.Int("port", 9867, "Pinchtab port")
 	profile := startFs.String("profile", "", "Chrome profile path")
-	if err := startFs.Parse(args); err != nil {
+	if _, err := parseFlags(startFs, args); err != nil {
 		return err
 	}
 	pidFile := pethPIDFile()

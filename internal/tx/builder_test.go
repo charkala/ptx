@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -46,6 +47,32 @@ func TestBuilderChaining(t *testing.T) {
 	}
 	if tx.ChainID != 1 {
 		t.Errorf("ChainID = %d, want 1", tx.ChainID)
+	}
+}
+
+func TestBuilderValueErrors(t *testing.T) {
+	tests := []struct {
+		name  string
+		build func(b *Builder) *Builder
+	}{
+		{"letters", func(b *Builder) *Builder { return b.Value("abc") }},
+		{"multiple dots", func(b *Builder) *Builder { return b.Value("1.2.3") }},
+		{"empty", func(b *Builder) *Builder { return b.Value("") }},
+		{"negative", func(b *Builder) *Builder { return b.Value("-1") }},
+		{"wei letters", func(b *Builder) *Builder { return b.ValueWei("12abc") }},
+		{"wei negative", func(b *Builder) *Builder { return b.ValueWei("-5") }},
+		{"error survives later valid value", func(b *Builder) *Builder { return b.Value("abc").Value("1") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := NewBuilder().
+				From("0x1234567890abcdef1234567890abcdef12345678").
+				To("0xabcdefabcdefabcdefabcdefabcdefabcdefabcd")
+			_, err := tt.build(b).Build()
+			if err == nil || !strings.Contains(err.Error(), "value") {
+				t.Errorf("Build() error = %v, want value error", err)
+			}
+		})
 	}
 }
 
@@ -313,6 +340,11 @@ func TestEthToWeiErrors(t *testing.T) {
 	}{
 		{"empty", ""},
 		{"multiple dots", "1.2.3"},
+		{"letters", "abc"},
+		{"mixed", "1.5eth"},
+		{"only dot", "."},
+		{"sub-wei precision", "0.0000000000000000001"},
+		{"exponent", "1e18"},
 	}
 
 	for _, tt := range tests {

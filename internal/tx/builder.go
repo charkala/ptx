@@ -60,6 +60,7 @@ type Builder struct {
 	maxFeePerGas         string
 	maxPriorityFeePerGas string
 	chainID              uint64
+	err                  error // first invalid input; returned by Build()
 }
 
 // NewBuilder creates a new transaction Builder.
@@ -80,21 +81,36 @@ func (b *Builder) To(addr string) *Builder {
 }
 
 // Value sets the transfer amount in ETH, converting to wei.
+// Unparseable or negative input makes Build() return an error.
 func (b *Builder) Value(amount string) *Builder {
 	wei, err := EthToWei(amount)
+	if err == nil && strings.HasPrefix(wei, "-") {
+		err = fmt.Errorf("negative ETH value: %q", amount)
+	}
 	if err != nil {
-		// Store raw; Build() will re-validate
-		b.value = amount
+		b.setErr(fmt.Errorf("invalid value: %w", err))
 		return b
 	}
 	b.value = wei
 	return b
 }
 
-// ValueWei sets the transfer amount in raw wei.
+// ValueWei sets the transfer amount in raw wei (decimal or 0x hex).
+// Unparseable or negative input makes Build() return an error.
 func (b *Builder) ValueWei(wei string) *Builder {
+	if _, err := parseQuantity(wei); err != nil {
+		b.setErr(fmt.Errorf("invalid value: %w", err))
+		return b
+	}
 	b.value = wei
 	return b
+}
+
+// setErr records the first builder error.
+func (b *Builder) setErr(err error) {
+	if b.err == nil {
+		b.err = err
+	}
 }
 
 // Data sets the transaction call data.
@@ -129,6 +145,9 @@ func (b *Builder) ChainID(id uint64) *Builder {
 
 // Build validates and returns the Transaction.
 func (b *Builder) Build() (*Transaction, error) {
+	if b.err != nil {
+		return nil, b.err
+	}
 	if b.to == "" {
 		return nil, fmt.Errorf("missing To address")
 	}
@@ -269,8 +288,15 @@ func EthToWei(eth string) (string, error) {
 		fracPart = parts[1]
 	}
 
-	// Truncate or pad fractional part to 18 digits.
+	if !isDigits(intPart) || (fracPart != "" && !isDigits(fracPart)) || (parts[0] == "" && fracPart == "") {
+		return "", fmt.Errorf("invalid ETH value: %q", eth)
+	}
+
+	// Pad fractional part to 18 digits. Digits beyond wei precision must be zero.
 	if len(fracPart) > 18 {
+		if strings.TrimRight(fracPart[18:], "0") != "" {
+			return "", fmt.Errorf("invalid ETH value: %q has more than 18 decimal places", eth)
+		}
 		fracPart = fracPart[:18]
 	}
 	for len(fracPart) < 18 {
@@ -291,6 +317,19 @@ func EthToWei(eth string) (string, error) {
 	}
 
 	return weiStr, nil
+}
+
+// isDigits reports whether s is non-empty and only ASCII digits.
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // WeiToEth converts a wei decimal string to an ETH amount string.

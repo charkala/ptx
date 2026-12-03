@@ -415,27 +415,7 @@ func runTx(args []string, stdout io.Writer, makeKeystore func() (*wallet.Keystor
 			return nil
 		}
 
-		// Estimate gas
-		estimator := tx.NewRPCGasEstimator()
-		gasEst, err := estimator.Estimate(rpcURL, tx.GasStrategy(*gasStrategy))
-		if err != nil {
-			return fmt.Errorf("gas estimation: %w", err)
-		}
-		if gasEst.IsEIP1559 {
-			transaction.MaxFeePerGas = gasEst.MaxFeePerGas
-			transaction.MaxPriorityFeePerGas = gasEst.MaxPriorityFeePerGas
-		} else {
-			transaction.GasPrice = gasEst.GasPrice
-		}
-
-		signer := tx.NewLocalSigner()
-		signed, err := signer.Sign(transaction, activeKey.PrivateKey)
-		if err != nil {
-			return err
-		}
-
-		sender := tx.NewRPCSender()
-		result, err := sender.SendRaw(rpcURL, signed.RawTx)
+		result, err := tx.SendTx(rpcURL, activeKey.PrivateKey, transaction, tx.GasStrategy(*gasStrategy))
 		if err != nil {
 			return err
 		}
@@ -461,6 +441,7 @@ func runToken(args []string, stdout io.Writer, makeKeystore func() (*wallet.Keys
 		spender := approveFs.String("spender", "", "Spender address")
 		amount := approveFs.String("amount", "", "Amount to approve")
 		chainName := approveFs.String("chain", activeChain(activeChainPath), "Chain name or ID")
+		gasStrategy := approveFs.String("gas-strategy", "normal", "Gas strategy: fast|normal|slow")
 		if _, err := parseFlags(approveFs, args[1:]); err != nil {
 			return err
 		}
@@ -502,14 +483,7 @@ func runToken(args []string, stdout io.Writer, makeKeystore func() (*wallet.Keys
 			return err
 		}
 
-		signer := tx.NewLocalSigner()
-		signed, err := signer.Sign(transaction, activeKey.PrivateKey)
-		if err != nil {
-			return err
-		}
-
-		sender := tx.NewRPCSender()
-		result, err := sender.SendRaw(c.RPCURLs[0], signed.RawTx)
+		result, err := tx.SendTx(c.RPCURLs[0], activeKey.PrivateKey, transaction, tx.GasStrategy(*gasStrategy))
 		if err != nil {
 			return err
 		}

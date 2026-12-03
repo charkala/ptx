@@ -213,3 +213,35 @@ steps:
 		t.Errorf("step = %+v", script.Steps[0])
 	}
 }
+
+func TestLoadYAMLBlockSteps(t *testing.T) {
+	s, err := NewRunner(nil).LoadYAML([]byte(`name: blocks
+steps:
+  - approve-tx:
+      max-gas: "0.01"
+  - assert:
+      type: balance
+      address: 0xabc
+      gte: "1.0"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, step := range s.Steps {
+		args, err := stepArgs(step)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, strings.Join(args, " "))
+	}
+	if want := "dapp approve --max-fee 0.01|assert balance 0xabc --gte 1.0"; strings.Join(got, "|") != want {
+		t.Errorf("got %q, want %q", strings.Join(got, "|"), want)
+	}
+}
+
+func TestLoadFileMissing(t *testing.T) {
+	if _, err := NewRunner(nil).LoadFile(t.TempDir() + "/nope.yaml"); err == nil {
+		t.Error("expected error for a missing file")
+	}
+}

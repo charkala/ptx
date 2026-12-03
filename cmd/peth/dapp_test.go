@@ -182,3 +182,20 @@ func TestRunScriptUsesCommands(t *testing.T) {
 		t.Errorf("stdout = %q", stdout.String())
 	}
 }
+
+func TestWalletSignMatchesPersonalSign(t *testing.T) {
+	cfg := withWallet(t, &fakePinchtab{})
+	for _, msg := range []string{"hello peth", "0x68656c6c6f2070657468"} {
+		var stdout bytes.Buffer
+		if err := run([]string{"wallet", "sign", "w", msg}, &stdout, &bytes.Buffer{}, noopPassthrough, cfg); err != nil {
+			t.Fatal(err)
+		}
+		// Same signature cast verified in the e2e run.
+		if want := "0x6774260119a39854013c20ec539fe5e4e6ee783d89bfdeb3ddb6362828403cc0214d0b88e10e587fffc042147b8f40b0cd034a628c9f2616892a89f3edffa77e1b"; strings.TrimSpace(stdout.String()) != want {
+			t.Errorf("sign %q = %q", msg, stdout.String())
+		}
+	}
+	if err := run([]string{"wallet", "sign", "w", "0xzz"}, &bytes.Buffer{}, &bytes.Buffer{}, noopPassthrough, cfg); err == nil {
+		t.Error("expected error for bad hex")
+	}
+}
